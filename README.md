@@ -26,3 +26,8 @@ Planning/initialization only. No training runs, benchmark results or model imple
 3. Sweep inference iterations without changing weights; assess ID and harder fixed-size OOD cases.
 4. Compare at comparable parameter counts and separately at comparable compute budgets; report failures as well as successes.
 5. If time allows, extend to larger grids and a TRM-inspired two-state model.
+
+## Compute and setup
+No guaranteed GPU: use CPU locally or Google Colab T4 if allocated. Start with the small pilot and time it before scaling. See [compute plan](docs/COMPUTE.md).
+
+Download reference PDFs locally: `python scripts/download_papers.py`. Create the organization GitHub Projects board using [board setup](docs/PROJECT_BOARD.md) and `python scripts/setup_project.py` with authenticated GitHub CLI. The board is not yet created.

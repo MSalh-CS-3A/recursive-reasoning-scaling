@@ -21,3 +21,7 @@ training:
 evaluation:
   iterations: [1, 2, 4, 8, 16, 32, 64]
   probability_threshold: 0.5
+
+compute:
+  device: auto # cuda if available, otherwise cpu
+  checkpoint_resume: true # implementation required

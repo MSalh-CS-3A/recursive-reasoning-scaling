@@ -21,3 +21,6 @@ E1 baseline M0; E2 weight tying M0 vs M1 (parameter-matched and compute-matched 
 
 ## Run record
 Record run ID, commit SHA, config, dataset manifest/hash, seed, device, software versions, optimizer steps, training time, checkpoint selection, evaluation thresholds and metrics. Keep test locked until configuration choices finalized. Save per-example diagnostics outside Git; commit aggregate tables and figure scripts.
+
+## Resource contingency
+See COMPUTE.md. All experiments must support CPU and CUDA. Measure a pilot on actual hardware before committing to dataset size, hidden width, steps, batch size or seed count. If compute is limited, prioritize M0/M1/M2 on fixed-size ID/OOD with a single initial seed, then repeat core comparisons as feasible. Apply resource-driven changes equally to compared models and record deviations; never imply a one-seed pilot establishes robustness.

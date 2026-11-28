@@ -16,3 +16,5 @@ Dates are proposed internal targets except exam and final submission.
 Suggested parallel work: one teammate owns data/BFS/metrics, the other owns models/training; jointly agree interfaces, analyze results and write report. No assignees committed until team agrees.
 
 GitHub issues are the task backlog. Suggested Projects board fields: Status (Todo/In progress/Review/Done), Priority (P0/P1/P2), Start date, Target date, Owner, Workstream. Use a board and roadmap view. Core critical path: data/validator → smoke baseline → recurrence → scaling/OOD → repeated runs → report. Start report notes from day one. Do not delay core work for optional experiments.
+
+Native board bootstrap: see [PROJECT_BOARD.md](PROJECT_BOARD.md). GitHub Issues remain the source of tasks until the board has actually been created.
