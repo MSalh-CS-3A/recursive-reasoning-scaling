@@ -1,0 +1,28 @@
+# Recursive Reasoning Scaling
+
+CentraleSupélec — Deep Learning, 2026–2027. Research project by Mohamed Salh and Mohamed Chebli.
+
+**Question:** Can a small neural network with shared weights improve maze-solving predictions by performing more iterations at inference, particularly on harder instances than those seen during training?
+
+This is a controlled small-scale experimental study inspired by recurrent algorithm learning, HRM and TRM, not a claim of a novel architecture or a full reproduction of those papers.
+
+## Start here
+- [AGENTS.md](AGENTS.md): instructions for Codex and other coding agents.
+- [Project context](docs/PROJECT_CONTEXT.md): declared scope, constraints and design decisions.
+- [Experimental protocol](docs/EXPERIMENTS.md): data, models, metrics, comparisons.
+- [Roadmap](docs/ROADMAP.md): milestones and task order.
+- [Papers](papers/README.md): reading list and official PDF links.
+- [GitHub issues](https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/issues): executable backlog.
+
+## Deliverables
+First pilot by 1 December; main results target 15 December; final report (6–8 pages + references) and reproducible code due 31 December 2026. Written exam: 18 December.
+
+## Status
+Planning/initialization only. No training runs, benchmark results or model implementation are claimed yet. Proposed hyperparameters are starting points, to be validated on the validation split.
+
+## Approach
+1. Generate synthetic mazes and exact shortest-path labels with BFS.
+2. Train a feedforward CNN, then a weight-tied recurrent CNN with final-only and intermediate supervision.
+3. Sweep inference iterations without changing weights; assess ID and harder fixed-size OOD cases.
+4. Compare at comparable parameter counts and separately at comparable compute budgets; report failures as well as successes.
+5. If time allows, extend to larger grids and a TRM-inspired two-state model.
