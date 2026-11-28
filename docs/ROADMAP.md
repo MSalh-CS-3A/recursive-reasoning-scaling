@@ -13,7 +13,7 @@ Dates are proposed internal targets except exam and final submission.
 | Dec 25–30 | Report and reproducibility | 6–8 pages, verified citations, commands and data links, clean repo |
 | Dec 31 | Final submission | PDF + code/data links |
 
-Suggested parallel work: one teammate owns data/BFS/metrics, the other owns models/training; jointly agree interfaces, analyze results and write report. No assignees committed until team agrees.
+Temporary foundation split only: proposed Salh handles baseline/training while Chebli handles data/BFS/metrics; both cross-review and integrate. Then Research A (architecture/recurrence) and Research B (learning/generalization) proceed on shared infrastructure. See [COLLABORATION.md](COLLABORATION.md) and discussion #14. No assignees committed until team agrees.
 
 GitHub issues are the task backlog. Suggested Projects board fields: Status (Todo/In progress/Review/Done), Priority (P0/P1/P2), Start date, Target date, Owner, Workstream. Use a board and roadmap view. Core critical path: data/validator → smoke baseline → recurrence → scaling/OOD → repeated runs → report. Start report notes from day one. Do not delay core work for optional experiments.
 

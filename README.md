@@ -11,6 +11,7 @@ This is a controlled small-scale experimental study inspired by recurrent algori
 - [Project context](docs/PROJECT_CONTEXT.md): declared scope, constraints and design decisions.
 - [Experimental protocol](docs/EXPERIMENTS.md): data, models, metrics, comparisons.
 - [Roadmap](docs/ROADMAP.md): milestones and task order.
+- [Collaboration](docs/COLLABORATION.md): two scientific research axes; discuss in issue #14.
 - [Papers](papers/README.md): reading list and official PDF links.
 - [GitHub issues](https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/issues): executable backlog.
 

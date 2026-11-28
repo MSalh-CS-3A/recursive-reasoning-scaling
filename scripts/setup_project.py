@@ -20,7 +20,10 @@ PLAN = {
     11: ("2026-12-19", "2026-12-24", "P2"),
     12: ("2026-12-10", "2026-12-30", "P0"),
     13: ("2026-11-28", "2026-11-29", "P0"),
+    14: ("2026-11-28", "2026-11-29", "P0"),
 }
+
+WORKSTREAMS = {1: "Foundation", 2: "Foundation", 3: "Foundation", 4: "Foundation", 5: "Research A", 6: "Research B", 7: "Research B", 8: "Joint research", 9: "Joint research", 10: "Joint research", 11: "Research A", 12: "Joint research", 13: "Foundation", 14: "Joint research"}
 
 def gh(*args, parse=False):
     result = subprocess.run(["gh", "project", *map(str, args)], check=True, text=True, stdout=subprocess.PIPE)
@@ -38,12 +41,14 @@ def main():
     print("Project:", project["url"], flush=True)
     gh("link", number, "--owner", OWNER, "--repo", REPO)
     fields = gh("field-list", number, "--owner", OWNER, "--limit", 100, "--format", "json", parse=True)["fields"]
-    for name, kind in [("Start date", "DATE"), ("Target date", "DATE"), ("Priority", "SINGLE_SELECT")]:
+    for name, kind in [("Start date", "DATE"), ("Target date", "DATE"), ("Priority", "SINGLE_SELECT"), ("Workstream", "SINGLE_SELECT")]:
         if not any(f["name"] == name for f in fields):
-            extra = ["--single-select-options", "P0,P1,P2"] if kind == "SINGLE_SELECT" else []
+            options = {"Priority": "P0,P1,P2", "Workstream": "Foundation,Research A,Research B,Joint research"}
+            extra = ["--single-select-options", options[name]] if kind == "SINGLE_SELECT" else []
             gh("field-create", number, "--owner", OWNER, "--name", name, "--data-type", kind, *extra)
     fields = {f["name"]: f for f in gh("field-list", number, "--owner", OWNER, "--limit", 100, "--format", "json", parse=True)["fields"]}
     priorities = {o["name"]: o["id"] for o in fields["Priority"]["options"]}
+    streams = {o["name"]: o["id"] for o in fields["Workstream"]["options"]}
     items = gh("item-list", number, "--owner", OWNER, "--limit", 100, "--format", "json", parse=True)["items"]
     existing = {i.get("content", {}).get("url"): i for i in items if i.get("content")}
     status_field = fields.get("Status", {})
@@ -56,6 +61,7 @@ def main():
         for field, value in [("Start date", start), ("Target date", target)]:
             gh(*args, "--field-id", fields[field]["id"], "--date", value)
         gh(*args, "--field-id", fields["Priority"]["id"], "--single-select-option-id", priorities[priority])
+        gh(*args, "--field-id", fields["Workstream"]["id"], "--single-select-option-id", streams[WORKSTREAMS[issue]])
         if is_new and todo:
             gh(*args, "--field-id", status_field["id"], "--single-select-option-id", todo)
         print(f"Configured issue #{issue}", flush=True)

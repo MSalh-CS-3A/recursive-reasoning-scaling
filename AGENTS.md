@@ -12,3 +12,5 @@ Read README.md, docs/PROJECT_CONTEXT.md, docs/EXPERIMENTS.md and docs/ROADMAP.md
 - Document decisions and deviations in docs/DECISIONS.md. English repository documentation; final report may be French.
 
 Read docs/COMPUTE.md before planning runs. All core commands must support CPU; GPU must remain optional. Use configurable device, small smoke/pilot settings, and resumable checkpoints. Do not rely on an always-on Colab session.
+
+Read docs/COLLABORATION.md before choosing an issue. Foundation ownership is temporary; both students must contribute to modeling and scientific experiments. Research A and B share one architecture/training API and frozen data. Coordinate ownership in issue #14; do not assign people or change their agreed roles without team approval.
