@@ -1,0 +1,9 @@
+{
+  "dataset_id": "73b940b37b453a7ae7fafd532c17e8ad8e05ef6f8773b04bf98a4e8c2504fb35",
+  "verified_samples": 15500,
+  "unique_topologies_up_to_square_symmetries": 15500,
+  "overlap_with_calibration": 0,
+  "all_checksums_match": true,
+  "all_bfs_targets_match": true,
+  "all_stratum_quotas_match": true
+}

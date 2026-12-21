@@ -57,7 +57,7 @@ python -m scripts.study_maze_difficulty
 
 Use `--sizes`, `--seeds`, `--samples-per-seed`, `--output` and `--report` to configure another study. Use separate output and report directories when changing the run parameters. The default raw output under `outputs/maze_difficulty/` is Git-ignored. Each `mazes_<size>.npz` contains `x` with shape `(N, 3, size, size)` and `y` with shape `(N, 1, size, size)`. The stored masks are binary `uint8`; when used for training, convert to `float32`. The input channels are wall, start and goal; `y` includes the endpoints. The manifest records per-instance metrics, seeds, hash, coordinates and array index. `reports/maze_difficulty/` holds aggregate summaries, plots, comparisons and run metadata with source and dataset hashes.
 
-See [the executed study results](../reports/maze_difficulty/README.md). Difficulty bands and the definitive training grid size will be selected after reviewing those results together.
+See [the executed study results](../reports/maze_difficulty/README.md). The [Wilson v1 dataset protocol](DATASET_PROTOCOL.md) uses these exploratory results to select the reference generator, initial training raster size and absolute difficulty bands.
 
 ## References
 

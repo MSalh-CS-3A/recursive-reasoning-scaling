@@ -1,0 +1,253 @@
+{
+  "dataset_id": "73b940b37b453a7ae7fafd532c17e8ad8e05ef6f8773b04bf98a4e8c2504fb35",
+  "config": {
+    "name": "wilson_v1",
+    "seed": 20261221,
+    "generator": "wilson",
+    "raster_size": 15,
+    "l_cutoffs": [
+      16,
+      24
+    ],
+    "e_cutoffs": [
+      25,
+      40
+    ],
+    "samples_per_cell": {
+      "train": 2500,
+      "validation": 250,
+      "test_id": 500,
+      "test_ood_l": 500,
+      "test_ood_e": 500,
+      "test_ood_le": 500
+    },
+    "max_candidates": 250000
+  },
+  "calibration": {
+    "wilson_samples": 1500,
+    "all_samples_at_size": 4500,
+    "excluded_canonical_topologies": 4500,
+    "manifest_sha256": "5cf2b62f09a4e7917597d1f5f8ae7132f34737c8b8b61befc56d6e2b8e94e65a",
+    "archive_sha256": "4fa282bbbd804710a4ff68b3a1ce377e2a9e03c5b8a3379eef6f9de4ad3d073b",
+    "counts_per_cell": {
+      "low-low": 492,
+      "low-medium": 103,
+      "low-high": 52,
+      "medium-low": 82,
+      "medium-medium": 127,
+      "medium-high": 196,
+      "high-low": 37,
+      "high-medium": 93,
+      "high-high": 318
+    }
+  },
+  "splits": {
+    "train": {
+      "n": 10000,
+      "cell_counts": {
+        "low-low": 2500,
+        "low-medium": 2500,
+        "medium-low": 2500,
+        "medium-medium": 2500
+      },
+      "x_shape": [
+        10000,
+        3,
+        15,
+        15
+      ],
+      "y_shape": [
+        10000,
+        1,
+        15,
+        15
+      ],
+      "positive_pixels": 151096,
+      "total_pixels": 2250000,
+      "positive_pixel_fraction": 0.06715377777777778
+    },
+    "validation": {
+      "n": 1000,
+      "cell_counts": {
+        "low-low": 250,
+        "low-medium": 250,
+        "medium-low": 250,
+        "medium-medium": 250
+      },
+      "x_shape": [
+        1000,
+        3,
+        15,
+        15
+      ],
+      "y_shape": [
+        1000,
+        1,
+        15,
+        15
+      ],
+      "positive_pixels": 15088,
+      "total_pixels": 225000,
+      "positive_pixel_fraction": 0.06705777777777777
+    },
+    "test_id": {
+      "n": 2000,
+      "cell_counts": {
+        "low-low": 500,
+        "low-medium": 500,
+        "medium-low": 500,
+        "medium-medium": 500
+      },
+      "x_shape": [
+        2000,
+        3,
+        15,
+        15
+      ],
+      "y_shape": [
+        2000,
+        1,
+        15,
+        15
+      ],
+      "positive_pixels": 30216,
+      "total_pixels": 450000,
+      "positive_pixel_fraction": 0.06714666666666666
+    },
+    "test_ood_l": {
+      "n": 1000,
+      "cell_counts": {
+        "high-low": 500,
+        "high-medium": 500
+      },
+      "x_shape": [
+        1000,
+        3,
+        15,
+        15
+      ],
+      "y_shape": [
+        1000,
+        1,
+        15,
+        15
+      ],
+      "positive_pixels": 30812,
+      "total_pixels": 225000,
+      "positive_pixel_fraction": 0.13694222222222222
+    },
+    "test_ood_e": {
+      "n": 1000,
+      "cell_counts": {
+        "low-high": 500,
+        "medium-high": 500
+      },
+      "x_shape": [
+        1000,
+        3,
+        15,
+        15
+      ],
+      "y_shape": [
+        1000,
+        1,
+        15,
+        15
+      ],
+      "positive_pixels": 17148,
+      "total_pixels": 225000,
+      "positive_pixel_fraction": 0.07621333333333333
+    },
+    "test_ood_le": {
+      "n": 500,
+      "cell_counts": {
+        "high-high": 500
+      },
+      "x_shape": [
+        500,
+        3,
+        15,
+        15
+      ],
+      "y_shape": [
+        500,
+        1,
+        15,
+        15
+      ],
+      "positive_pixels": 16212,
+      "total_pixels": 112500,
+      "positive_pixel_fraction": 0.14410666666666666
+    }
+  },
+  "files_sha256": {
+    "train.csv": "1d7ea9c7bf0e7bf74364178351c9d296433675aadddfe82f8220122c054dfc94",
+    "train.npz": "5d2a38200c4fe24c05c111f7c016262930aa425fba167df79423dcc9f58b1a36",
+    "validation.csv": "53c51cc4f4be76e175e04fe9d70711dee6ebaab206400bbc7fbccd027e9edad7",
+    "validation.npz": "cc6b01e9ed9677c6b36f021d1ddfd0b0dd8a2ccb9536d02172e20640bfd84247",
+    "test_id.csv": "3b36d19f39411f617e33ee086e07f46912c42249da3275bd62ff43cb15030aa8",
+    "test_id.npz": "7aa5f1816de35e29aad41093f628e2c91b812b0586c68e97a1f419bd78d0995c",
+    "test_ood_l.csv": "d1eaefc6078eaf46277af3bc5bdc01f20df0c5d824b6b569e8d61f5b5080cfe8",
+    "test_ood_l.npz": "76afd6ef9bfd681550110096dc5dcf7048fbb84db66682d202c96ca1fa3052f6",
+    "test_ood_e.csv": "f3b37a86bb4eb397c7e122fa742a583be777b67cf48ff2ced3f0f343c2f9863a",
+    "test_ood_e.npz": "e85fcef42e2022b1a3073a672b6d15011494934f066b70869db2ef08fef90e1f",
+    "test_ood_le.csv": "8daf89cf4afebc1ed6eed1f464b208effccf65b9521a4d213f03700c32880b97",
+    "test_ood_le.npz": "c14099dbb3f75f883bdcc29280c28eb9930721d53aa2e97391677ac690c70c26"
+  },
+  "candidates": 58499,
+  "accepted": 15500,
+  "generation_seconds": 23.711,
+  "total_seconds": 24.024,
+  "python": "3.14.11",
+  "numpy": "2.5.5",
+  "git_base": "5a525066d94d3fa369dfd4f84ca7033314282bc9",
+  "source_sha256": {
+    "scripts/build_wilson_dataset.py": "0af1830e5801263c187854658f159167f43c125dbc350c5ab7fbb401f887d5d0",
+    "src/data/maze.py": "92355192a7076471c8537b3519aa0892c329d0c3b3427430b3924764c275a566",
+    "scripts/study_maze_difficulty.py": "2dfceda675a7940d37edeb5fb84ecd63274be0e5d735ec212bfa4b52a47796ac"
+  },
+  "candidate_counts_per_cell": {
+    "low-low": 19689,
+    "low-medium": 4407,
+    "low-high": 1567,
+    "medium-low": 3250,
+    "medium-medium": 4803,
+    "medium-high": 7542,
+    "high-low": 1115,
+    "high-medium": 3759,
+    "high-high": 12367
+  },
+  "full_quota_rejections": {
+    "low-low": 16439,
+    "low-medium": 1157,
+    "low-high": 1067,
+    "medium-low": 0,
+    "medium-medium": 1553,
+    "medium-high": 7042,
+    "high-low": 615,
+    "high-medium": 3259,
+    "high-high": 11867
+  },
+  "duplicate_rejections": {
+    "low-low": 0,
+    "low-medium": 0,
+    "low-high": 0,
+    "medium-low": 0,
+    "medium-medium": 0,
+    "medium-high": 0,
+    "high-low": 0,
+    "high-medium": 0,
+    "high-high": 0
+  },
+  "calibration_overlap_rejections": {
+    "low-low": 0,
+    "low-medium": 0,
+    "low-high": 0,
+    "medium-low": 0,
+    "medium-medium": 0,
+    "medium-high": 0,
+    "high-low": 0,
+    "high-medium": 0,
+    "high-high": 0
+  }
+}
