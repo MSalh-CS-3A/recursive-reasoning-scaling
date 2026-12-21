@@ -10,6 +10,7 @@ This is a controlled small-scale experimental study inspired by recurrent algori
 - [AGENTS.md](AGENTS.md): instructions for Codex and other coding agents.
 - [Project context](docs/PROJECT_CONTEXT.md): declared scope, constraints and design decisions.
 - [Experimental protocol](docs/EXPERIMENTS.md): data, models, metrics, comparisons.
+- [Maze difficulty study](docs/MAZE_DIFFICULTY.md): data generation, BFS oracle, difficulty (L, E) and exploratory results.
 - [Roadmap](docs/ROADMAP.md): milestones and task order.
 - [Collaboration](docs/COLLABORATION.md): two scientific research axes; discuss in issue #14.
 - [Papers](papers/README.md): reading list and official PDF links.
@@ -19,7 +20,7 @@ This is a controlled small-scale experimental study inspired by recurrent algori
 First pilot by 1 December; main results target 15 December; final report (6–8 pages + references) and reproducible code due 31 December 2026. Written exam: 18 December.
 
 ## Status
-Planning/initialization only. No training runs, benchmark results or model implementation are claimed yet. Proposed hyperparameters are starting points, to be validated on the validation split.
+An exploratory study of maze difficulty is available, with three generators, an exact BFS oracle and 18,000 validated maze instances. Training grid and difficulty bands are pending review. No neural training runs or model results are available yet. Proposed hyperparameters are starting points, to be validated on the validation split.
 
 ## Approach
 1. Generate synthetic mazes and exact shortest-path labels with BFS.
