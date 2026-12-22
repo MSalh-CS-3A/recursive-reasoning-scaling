@@ -1,5 +1,7 @@
 # Frozen learning dataset — Wilson v1
 
+**Historical dataset.** Superseded by [Wilson v2](../wilson_v2/README.md) after the directional-difficulty review.
+
 Generated on 21 December 2026. See the [dataset protocol](../../docs/DATASET_PROTOCOL.md) for how the thresholds, quota allocation, BFS labels and split isolation were defined. Full run metadata are in [dataset_summary.json](dataset_summary.json), with ID `73b940b37b453a7ae7fafd532c17e8ad8e05ef6f8773b04bf98a4e8c2504fb35`.
 
 ## Difficulty matrix

@@ -11,7 +11,7 @@ This is a controlled small-scale experimental study inspired by recurrent algori
 - [Project context](docs/PROJECT_CONTEXT.md): declared scope, constraints and design decisions.
 - [Experimental protocol](docs/EXPERIMENTS.md): data, models, metrics, comparisons.
 - [Maze difficulty study](docs/MAZE_DIFFICULTY.md): data generation, BFS oracle, difficulty (L, E) and exploratory results.
-- [Wilson v1 dataset protocol](docs/DATASET_PROTOCOL.md): frozen train/validation/test splits, difficulty grid and PyTorch loading.
+- [Wilson v2 dataset protocol](docs/DATASET_PROTOCOL_V2.md): symmetric difficulty, frozen training/test splits, exact-matched comparisons and PyTorch loading.
 - [Roadmap](docs/ROADMAP.md): milestones and task order.
 - [Collaboration](docs/COLLABORATION.md): two scientific research axes; discuss in issue #14.
 - [Papers](papers/README.md): reading list and official PDF links.
@@ -21,7 +21,7 @@ This is a controlled small-scale experimental study inspired by recurrent algori
 First pilot by 1 December; main results target 15 December; final report (6–8 pages + references) and reproducible code due 31 December 2026. Written exam: 18 December.
 
 ## Status
-The exploratory difficulty study compared three generators over 18,000 validated maze instances. Wilson v1 is now generated and frozen with 15,500 topology-disjoint maze instances across six learning/evaluation splits, exact BFS labels and a PyTorch dataset API. Neural training is pending. Proposed hyperparameters are starting points, to be validated on the validation split.
+The exploratory difficulty study compared three generators over 18,000 validated maze instances. Wilson v2 is now generated and frozen with 17,500 topology-disjoint instances across eight splits, including symmetric fixed-size difficulty contrasts and two larger-grid tests. Exact BFS labels, portable content IDs and a PyTorch dataset API are available. Neural training is pending. Proposed hyperparameters are starting points, to be validated on the validation split.
 
 ## Approach
 1. Generate synthetic mazes and exact shortest-path labels with BFS.

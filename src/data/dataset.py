@@ -29,7 +29,7 @@ class MazeDataset(Dataset):
             self.x = archive["x"]
             self.y = archive["y"]
         n = metadata["splits"][split]["n"]
-        size = metadata["config"]["raster_size"]
+        size = metadata["splits"][split]["x_shape"][-1]
         if (len(rows) != n or self.x.shape != (n, 3, size, size)
                 or self.y.shape != (n, 1, size, size)
                 or self.x.dtype != np.uint8 or self.y.dtype != np.uint8
@@ -58,10 +58,12 @@ class MazeDataset(Dataset):
         array_index = int(row["array_index"])
         # Seeds are deliberately kept as decimal strings: uint64 may exceed
         # PyTorch's signed int64 range when the DataLoader collates metadata.
-        for key in ("L", "E", "W", "free_cells", "manhattan", "turns", "path_junctions",
+        for key in ("L", "E", "W", "E_sg", "E_gs", "W_gs", "E_min", "E_max", "E_bi", "D", "half_L",
+                    "free_cells", "manhattan", "turns", "path_junctions",
                     "dead_ends", "start_degree", "goal_degree", "start_row", "start_col",
                     "goal_row", "goal_col", "array_index", "candidate_index", "size"):
-            row[key] = int(row[key])
+            if key in row:
+                row[key] = int(row[key])
         row["detour_ratio"] = float(row["detour_ratio"])
         x = torch.from_numpy(self.x[array_index]).to(torch.float32)
         y = torch.from_numpy(self.y[array_index]).to(torch.float32)

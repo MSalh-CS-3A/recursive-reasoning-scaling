@@ -1,5 +1,7 @@
 # Wilson v1 — learning dataset protocol
 
+**Historical protocol.** Superseded by [Wilson v2](DATASET_PROTOCOL_V2.md) following review of PR #15. Use v2 for neural experiments.
+
 This is the first fixed-size dataset for issue [#2](https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/issues/2). It follows the [exploratory difficulty study](MAZE_DIFFICULTY.md) and the decision to use Wilson as the reference generator of perfect mazes. The dataset is intended for the initial CNN and recurrent-model comparisons.
 
 ## 1. Sampling distribution and labels

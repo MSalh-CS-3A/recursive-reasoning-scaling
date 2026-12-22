@@ -1,7 +1,7 @@
 # Minimal proposed debugging configuration. Not a scientific benchmark.
 seed: 42
 data:
-  dataset_root: data/wilson_v1
+  dataset_root: data/wilson_v2
   grid_size: 15
   train_size: 32
   validation_size: 16

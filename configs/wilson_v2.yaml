@@ -1,0 +1,19 @@
+# Symmetric difficulty protocol calibrated on the original exploratory study.
+name: wilson_v2
+seed: 20261221
+generator: wilson
+raster_size: 15
+difficulty_metric: E_min
+l_cutoffs: [16, 24]
+e_cutoffs: [18, 28]
+samples_per_cell:
+  train: 2500
+  validation: 250
+  test_id: 500
+  test_ood_l: 500
+  test_ood_e: 500
+  test_ood_le: 500
+size_test_samples:
+  21: 1000
+  31: 1000
+max_candidates: 250000
