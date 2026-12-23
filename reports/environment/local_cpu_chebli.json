@@ -1,0 +1,82 @@
+{
+  "environment": {
+    "timestamp_utc": "2026-12-23T11:21:13+00:00",
+    "git_commit": "fca2a57d06f2203822317fdb6cc0524b1b0639a8",
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 23 Model 104 Stepping 1, AuthenticAMD",
+    "cpu_cores": 12,
+    "torch_num_threads": 6,
+    "python": "3.13.15",
+    "numpy": "2.5.3",
+    "torch": "2.15.0+cpu",
+    "cuda_compiled": null,
+    "cuda_available": false,
+    "device_used": "cpu",
+    "gpu": null
+  },
+  "warmup": 3,
+  "repeats": 10,
+  "benchmarks": [
+    {
+      "name": "smoke_w16_b8_t4",
+      "hidden_channels": 16,
+      "batch_size": 8,
+      "iterations": 4,
+      "grid_size": 15,
+      "params": 5537,
+      "median_step_ms": 15.71,
+      "mean_step_ms": 15.65,
+      "samples_per_sec": 509.2,
+      "peak_gpu_memory_mb": null,
+      "est_smoke_32_50ep_min": 0.05,
+      "est_pilot_1k_50ep_min": 1.64,
+      "est_full_10k_50ep_min": 16.36
+    },
+    {
+      "name": "pilot_w16_b16_t8",
+      "hidden_channels": 16,
+      "batch_size": 16,
+      "iterations": 8,
+      "grid_size": 15,
+      "params": 5537,
+      "median_step_ms": 37.7,
+      "mean_step_ms": 37.17,
+      "samples_per_sec": 424.4,
+      "peak_gpu_memory_mb": null,
+      "est_smoke_32_50ep_min": 0.06,
+      "est_pilot_1k_50ep_min": 1.98,
+      "est_full_10k_50ep_min": 19.63
+    },
+    {
+      "name": "pilot_w32_b16_t8",
+      "hidden_channels": 32,
+      "batch_size": 16,
+      "iterations": 8,
+      "grid_size": 15,
+      "params": 20289,
+      "median_step_ms": 68.22,
+      "mean_step_ms": 66.32,
+      "samples_per_sec": 234.5,
+      "peak_gpu_memory_mb": null,
+      "est_smoke_32_50ep_min": 0.11,
+      "est_pilot_1k_50ep_min": 3.58,
+      "est_full_10k_50ep_min": 35.53
+    },
+    {
+      "name": "pilot_w64_b64_t8",
+      "hidden_channels": 64,
+      "batch_size": 64,
+      "iterations": 8,
+      "grid_size": 15,
+      "params": 77441,
+      "median_step_ms": 491.22,
+      "mean_step_ms": 501.31,
+      "samples_per_sec": 130.3,
+      "peak_gpu_memory_mb": null,
+      "est_smoke_32_50ep_min": 0.41,
+      "est_pilot_1k_50ep_min": 6.55,
+      "est_full_10k_50ep_min": 64.27
+    }
+  ]
+}
