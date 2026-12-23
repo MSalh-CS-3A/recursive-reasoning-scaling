@@ -1,0 +1,15 @@
+# Frozen, balanced difficulty protocol selected from the exploratory Wilson sample.
+name: wilson_v1
+seed: 20261221
+generator: wilson
+raster_size: 15
+l_cutoffs: [16, 24]  # low < 16, medium < 24, high >= 24 (L is even)
+e_cutoffs: [25, 40]  # low < 25, medium < 40, high >= 40
+samples_per_cell:
+  train: 2500
+  validation: 250
+  test_id: 500
+  test_ood_l: 500
+  test_ood_e: 500
+  test_ood_le: 500
+max_candidates: 250000

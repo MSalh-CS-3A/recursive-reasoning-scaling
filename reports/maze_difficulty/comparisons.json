@@ -1,0 +1,84 @@
+{
+  "cross_size_independent_pairs": [
+    {
+      "generator": "dfs",
+      "smaller_size": 9,
+      "larger_size": 15,
+      "n_pairs": 2250000,
+      "p_smaller_L_greater": 0.17848355555555556,
+      "p_smaller_L_and_E_greater": 0.09055111111111111
+    },
+    {
+      "generator": "prim",
+      "smaller_size": 9,
+      "larger_size": 15,
+      "n_pairs": 2250000,
+      "p_smaller_L_greater": 0.1771391111111111,
+      "p_smaller_L_and_E_greater": 0.09365422222222222
+    },
+    {
+      "generator": "wilson",
+      "smaller_size": 9,
+      "larger_size": 15,
+      "n_pairs": 2250000,
+      "p_smaller_L_greater": 0.17909511111111112,
+      "p_smaller_L_and_E_greater": 0.09983777777777778
+    }
+  ],
+  "fixed_length_15x15": [
+    {
+      "generator": "dfs",
+      "L": 20,
+      "n": 61,
+      "E_p10_median_p90": [
+        11.0,
+        24.0,
+        37.0
+      ],
+      "E_min": 7,
+      "E_max": 44
+    },
+    {
+      "generator": "prim",
+      "L": 20,
+      "n": 114,
+      "E_p10_median_p90": [
+        25.0,
+        50.5,
+        68.7
+      ],
+      "E_min": 7,
+      "E_max": 75
+    },
+    {
+      "generator": "wilson",
+      "L": 20,
+      "n": 99,
+      "E_p10_median_p90": [
+        17.8,
+        42.0,
+        64.2
+      ],
+      "E_min": 3,
+      "E_max": 76
+    }
+  ],
+  "matched_examples": [
+    {
+      "id": "15-wilson-456-296",
+      "L": 20,
+      "E": 18,
+      "W": 38,
+      "topology_seed": 3909508478688464152,
+      "endpoint_seed": 3812783115754431572
+    },
+    {
+      "id": "15-wilson-123-389",
+      "L": 20,
+      "E": 64,
+      "W": 84,
+      "topology_seed": 17779474333582496799,
+      "endpoint_seed": 3003536486253049589
+    }
+  ]
+}

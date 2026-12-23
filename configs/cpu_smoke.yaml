@@ -1,12 +1,12 @@
 # Minimal proposed debugging configuration. Not a scientific benchmark.
 seed: 42
 data:
+  dataset_root: data/wilson_v2
   grid_size: 15
   train_size: 32
   validation_size: 16
-  test_id_size: 16
-  test_ood_size: 16
-  difficulty_bands: null
+  train_per_cell_limit: 8
+  validation_per_cell_limit: 4
 model:
   name: cnn_baseline
   hidden_channels: 16

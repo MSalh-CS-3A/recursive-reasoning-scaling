@@ -1,0 +1,20 @@
+{
+  "dataset_id": "bbf2723b4de8cd9579d19b9af9e2520b41b2f42614bb3e8a03071dac2857da8b",
+  "verified_samples": 17500,
+  "unique_topologies_up_to_square_symmetries": 17500,
+  "overlap_with_calibration": 0,
+  "all_bfs_targets_match": true,
+  "all_symmetric_metrics_invariant": true,
+  "all_canonical_content_hashes_match": true,
+  "archive_file_checksums_match": true,
+  "different_physical_files": [],
+  "matched_groups": {
+    "vary_E_at_high_L": 328,
+    "vary_E_at_low_L": 124,
+    "vary_E_at_medium_L": 384,
+    "vary_L_at_high_E": 214,
+    "vary_L_at_low_E": 209,
+    "vary_L_at_medium_E": 367,
+    "vary_size_at_exact_L_E": 134
+  }
+}

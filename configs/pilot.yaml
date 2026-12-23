@@ -1,12 +1,12 @@
 # Proposed defaults; validate before full experiments.
 seed: 42
 data:
+  dataset_root: data/wilson_v2
   grid_size: 15
   train_size: 1000
   validation_size: 200
-  test_id_size: 200
-  test_ood_size: 200
-  difficulty_bands: null # derive from pilot, then freeze
+  train_per_cell_limit: 250
+  validation_per_cell_limit: 50
 model:
   name: cnn_baseline
   hidden_channels: 64
