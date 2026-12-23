@@ -14,6 +14,8 @@ The active [Wilson v2 dataset protocol](DATASET_PROTOCOL_V2.md) defines difficul
 Initial proposal: hidden 64, two 3x3 conv layers per recurrent block, ReLU, AdamW lr 0.001, batch 64, train iterations 8, max epochs 50, seeds 42/123/456. Pilot reduce dimensions/batch if needed. First overfit 32 examples. Use validation-based selection, same selection budget and logged optimizer updates/sample counts. Keep BPTT full for first M1/M2 comparison; truncation later only if necessary, equally applied.
 
 ## Evaluation
+See the [proposed loss and evaluation contract](LOSS_AND_EVALUATION.md) for the mathematical definitions and validation/calibration policy under team review.
+
 Threshold logits at zero (probability 0.5) unless selected on validation. Strict validity: all selected cells traversable, endpoints included, connected selected graph, endpoint degree one, interior degree two, no extra components/branches/cycles. Handle start=goal explicitly or exclude during generation. Exact match, IoU, strict solve rate, optimal solve rate (valid and path length equals BFS length), length ratio among valid paths. Do not repair masks with BFS. A separate permissive connectivity metric may be reported but not called strict solve rate.
 Record params, estimated FLOPs/MACs with convention, measured wall-clock latency (warmup, synchronization, same hardware/batch/precision), peak device memory and training time. CPU/GPU timings not directly interchangeable.
 
