@@ -1,8 +1,9 @@
 """Batch and multi-iteration maze evaluation metrics (issue #3).
 
 Computes exact match, IoU, strict solve rate, optimal solve rate, length ratio
-among valid paths, permissive connectivity, and per-iteration dynamics
-(first success and correct-to-incorrect overthinking transitions).
+among valid paths, permissive connectivity, independent failure-flag counts, and
+per-iteration dynamics (first success and overthinking measured as the share of
+examples solved at one budget that are lost at a later one).
 """
 
 from __future__ import annotations
@@ -22,8 +23,12 @@ def _to_numpy(tensor_or_array) -> np.ndarray:
 
 
 def binarize_logits(logits, logit_threshold: float = 0.0) -> np.ndarray:
-    """Threshold logits at logit_threshold (0.0 corresponds to probability 0.5)."""
-    return _to_numpy(logits) > logit_threshold
+    """Select pixels with logit >= logit_threshold.
+
+    This is the selection rule sigmoid(logit) >= tau with logit_threshold = log(tau / (1 - tau)),
+    so the default 0.0 corresponds to tau = 0.5 and a pixel predicted at exactly p = 0.5 is selected.
+    """
+    return _to_numpy(logits) >= logit_threshold
 
 
 def compute_pixel_metrics(pred_mask: np.ndarray, target_mask: np.ndarray) -> dict[str, float | bool]:
@@ -92,6 +97,7 @@ def evaluate_sample(
         "optimal_length": validation.optimal_length,
         "length_ratio": validation.length_ratio,
         "failure_reason": validation.failure_reason,
+        "failure_flags": list(validation.failure_flags),
         "num_selected": validation.num_selected,
         "num_wall_violations": validation.num_wall_violations,
         "num_components": validation.num_components,
@@ -105,7 +111,9 @@ def summarize_records(records: Sequence[dict]) -> dict:
         raise ValueError("Cannot summarize an empty list of evaluation records")
 
     valid_ratios = [r["length_ratio"] for r in records if r["strict_valid"] and r["length_ratio"] is not None]
-    failures = Counter(r["failure_reason"] for r in records if r["failure_reason"] is not None)
+    # Flags overlap: each example contributes once to every flag it carries.
+    failures = Counter(flag for r in records for flag in r["failure_flags"])
+    primary_failures = Counter(r["failure_reason"] for r in records if r["failure_reason"] is not None)
 
     return {
         "n": n,
@@ -118,6 +126,7 @@ def summarize_records(records: Sequence[dict]) -> dict:
         "mean_length_ratio": float(np.mean(valid_ratios)) if valid_ratios else None,
         "wall_violation_rate": sum(r["num_wall_violations"] > 0 for r in records) / n,
         "failure_counts": dict(sorted(failures.items())),
+        "primary_failure_counts": dict(sorted(primary_failures.items())),
     }
 
 
@@ -154,6 +163,20 @@ def evaluate_batch(
     return summarize_records(records), records
 
 
+def _transition_counts(solved_from: np.ndarray, solved_to: np.ndarray) -> dict:
+    """Solved/unsolved changes between two budgets, with the conditional regression rate."""
+    solved_count = int(solved_from.sum())
+    regressed = int((solved_from & ~solved_to).sum())
+    recovered = int((~solved_from & solved_to).sum())
+    return {
+        "solved_at_from": solved_count,
+        "correct_to_incorrect": regressed,
+        "incorrect_to_correct": recovered,
+        # Share of the examples solved at the first budget that are no longer solved at the second.
+        "regression_rate": regressed / solved_count if solved_count > 0 else None,
+    }
+
+
 def evaluate_iterations(
     x_batch,
     y_batch,
@@ -161,11 +184,20 @@ def evaluate_iterations(
     iterations: Sequence[int] | None = None,
     logit_threshold: float = 0.0,
     optimal_lengths: Sequence[int] | None = None,
+    train_iterations: int | None = None,
 ) -> dict:
     """Evaluate per-step recurrent logits [B, T, 1, H, W] on the same examples.
 
-    Tracks per-step solve rates, oracle first-success iteration per example, and
-    step-to-step correct-to-incorrect transitions (overthinking).
+    The per-example solve indicator q_i(t) is the strict-solve flag. Reports per-step
+    summaries, the first iteration at which each example is solved (oracle diagnostic),
+    and transitions between consecutive budgets.
+
+    Overthinking between budgets t1 < t2 is
+    sum_i [q_i(t1)=1 and q_i(t2)=0] / sum_i q_i(t1), reported as ``regression_rate``
+    and left as None when nothing is solved at t1; raw counts are always kept so the
+    rate can be read together with its denominator. When ``train_iterations`` is given,
+    overthinking is also measured from that budget to every larger budget, so that
+    solutions found and lost before the training budget are not counted.
     """
     x_np = _to_numpy(x_batch)
     y_np = _to_numpy(y_batch)
@@ -180,6 +212,10 @@ def evaluate_iterations(
     iter_labels = list(range(1, num_steps + 1)) if iterations is None else [int(t) for t in iterations]
     if len(iter_labels) != num_steps:
         raise ValueError(f"Expected {num_steps} iteration labels, got {len(iter_labels)}")
+    if any(later <= earlier for earlier, later in zip(iter_labels, iter_labels[1:])):
+        raise ValueError(f"Iteration labels must be strictly increasing, got {iter_labels}")
+    if train_iterations is not None and int(train_iterations) not in iter_labels:
+        raise ValueError(f"train_iterations={train_iterations} is not among the evaluated iterations {iter_labels}")
 
     per_step_summaries = []
     strict_matrix = np.zeros((batch_size, num_steps), dtype=bool)
@@ -208,33 +244,38 @@ def evaluate_iterations(
         for i in range(batch_size)
     ]
 
-    transitions = []
-    total_regressions = 0
-    for t_idx in range(1, num_steps):
-        regressed = int((optimal_matrix[:, t_idx - 1] & ~optimal_matrix[:, t_idx]).sum())
-        recovered = int((~optimal_matrix[:, t_idx - 1] & optimal_matrix[:, t_idx]).sum())
-        total_regressions += regressed
-        transitions.append({
+    transitions = [
+        {
             "from_iteration": iter_labels[t_idx - 1],
             "to_iteration": iter_labels[t_idx],
-            "correct_to_incorrect": regressed,
-            "incorrect_to_correct": recovered,
-            "regression_rate": regressed / batch_size,
-        })
+            **_transition_counts(strict_matrix[:, t_idx - 1], strict_matrix[:, t_idx]),
+        }
+        for t_idx in range(1, num_steps)
+    ]
 
-    ever_optimal = optimal_matrix.any(axis=1)
-    final_optimal = optimal_matrix[:, -1]
-    regressed_by_end = int((ever_optimal & ~final_optimal).sum())
-
-    return {
+    report = {
         "n": batch_size,
         "iterations": iter_labels,
         "per_step": per_step_summaries,
         "first_strict_success": first_strict,
         "first_optimal_success": first_optimal,
         "transitions": transitions,
-        "total_correct_to_incorrect_transitions": total_regressions,
-        "ever_optimal_rate": float(ever_optimal.mean()),
-        "final_optimal_rate": float(final_optimal.mean()),
-        "overthinking_drop_rate": regressed_by_end / batch_size,
+        "total_correct_to_incorrect_transitions": sum(t["correct_to_incorrect"] for t in transitions),
+        # Oracle best-over-time rate: diagnostic only, not a deployable stopping rule.
+        "ever_strict_rate": float(strict_matrix.any(axis=1).mean()),
+        "final_strict_rate": float(strict_matrix[:, -1].mean()),
     }
+
+    if train_iterations is not None:
+        train_idx = iter_labels.index(int(train_iterations))
+        report["train_iterations"] = int(train_iterations)
+        report["overthinking_from_train"] = [
+            {
+                "from_iteration": iter_labels[train_idx],
+                "to_iteration": iter_labels[t_idx],
+                **_transition_counts(strict_matrix[:, train_idx], strict_matrix[:, t_idx]),
+            }
+            for t_idx in range(train_idx + 1, num_steps)
+        ]
+
+    return report

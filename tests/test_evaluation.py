@@ -248,10 +248,14 @@ def test_batch_metrics_and_thresholding():
     assert summary["exact_match_rate"] == pytest.approx(1 / 3)
     assert summary["wall_violation_rate"] == pytest.approx(1 / 3)
     assert summary["mean_length_ratio"] == pytest.approx(1.5)
-    assert summary["failure_counts"] == {"wall_violation": 1}
+    # The stray corner wall cell is both a wall violation and a second component;
+    # flags are counted independently, the primary reason follows the fixed precedence.
+    assert records[2]["failure_flags"] == ["wall_violation", "disconnected"]
+    assert summary["failure_counts"] == {"disconnected": 1, "wall_violation": 1}
+    assert summary["primary_failure_counts"] == {"wall_violation": 1}
 
-    # Verify non-zero logit threshold
-    assert binarize_logits(np.array([-0.1, 0.0, 0.1]), logit_threshold=0.0).tolist() == [False, False, True]
+    # Selection rule is logit >= threshold, i.e. sigmoid(logit) >= 0.5 at the default threshold
+    assert binarize_logits(np.array([-0.1, 0.0, 0.1]), logit_threshold=0.0).tolist() == [False, True, True]
     assert compute_pixel_metrics(gt, gt)["iou"] == pytest.approx(1.0)
 
 
@@ -278,14 +282,117 @@ def test_evaluate_iterations_tracks_first_success_and_overthinking():
 
     report = evaluate_iterations(x_batch, y_batch, step_logits, iterations=[1, 2, 4])
     assert report["first_optimal_success"] == [2, 4]
-    assert report["ever_optimal_rate"] == pytest.approx(1.0)
-    assert report["final_optimal_rate"] == pytest.approx(0.5)
-    assert report["overthinking_drop_rate"] == pytest.approx(0.5)
+    assert report["first_strict_success"] == [2, 4]
+    assert report["ever_strict_rate"] == pytest.approx(1.0)
+    assert report["final_strict_rate"] == pytest.approx(0.5)
     assert report["total_correct_to_incorrect_transitions"] == 1
+    assert "overthinking_from_train" not in report
+    # 1 -> 2: nothing solved at iteration 1, so the conditional rate is undefined
+    assert report["transitions"][0]["solved_at_from"] == 0
+    assert report["transitions"][0]["regression_rate"] is None
     assert report["transitions"][1]["from_iteration"] == 2
     assert report["transitions"][1]["to_iteration"] == 4
+    assert report["transitions"][1]["solved_at_from"] == 1
     assert report["transitions"][1]["correct_to_incorrect"] == 1
     assert report["transitions"][1]["incorrect_to_correct"] == 1
+    assert report["transitions"][1]["regression_rate"] == pytest.approx(1.0)
+
+
+def _iteration_batch(outcomes: list[list[bool]]):
+    """Build (x, y, step_logits) on one 7x7 maze; outcomes[i][t] says if example i is solved at step t."""
+    walls = _open_grid_with_border(7)
+    start, goal = (1, 1), (1, 5)
+    gt = _mask_from_cells(7, [(1, 1), (1, 2), (1, 3), (1, 4), (1, 5)])
+    broken = _mask_from_cells(7, [(1, 1), (1, 2), (1, 4), (1, 5)])
+    ok_logits = torch.from_numpy(np.where(gt, 3.0, -3.0).astype(np.float32)).unsqueeze(0)
+    bad_logits = torch.from_numpy(np.where(broken, 3.0, -3.0).astype(np.float32)).unsqueeze(0)
+
+    x_single = _make_sample_tensor(walls, start, goal)
+    y_single = torch.from_numpy(gt.astype(np.float32)).unsqueeze(0)
+    x_batch = torch.stack([x_single] * len(outcomes))
+    y_batch = torch.stack([y_single] * len(outcomes))
+    step_logits = torch.stack([
+        torch.stack([ok_logits if solved else bad_logits for solved in row]) for row in outcomes
+    ])
+    return x_batch, y_batch, step_logits
+
+
+def test_overthinking_rate_is_conditional_on_examples_solved_at_first_budget():
+    # Same number of losses (1 of 5 examples) but different numbers of solved examples at T=8.
+    few_solved = [[True, False], [True, True], [False, False], [False, False], [False, False]]
+    many_solved = [[True, False], [True, True], [True, True], [True, True], [False, False]]
+
+    few = evaluate_iterations(*_iteration_batch(few_solved), iterations=[8, 16])["transitions"][0]
+    many = evaluate_iterations(*_iteration_batch(many_solved), iterations=[8, 16])["transitions"][0]
+
+    assert few["correct_to_incorrect"] == many["correct_to_incorrect"] == 1
+    assert few["solved_at_from"] == 2
+    assert few["regression_rate"] == pytest.approx(1 / 2)
+    assert many["solved_at_from"] == 4
+    assert many["regression_rate"] == pytest.approx(1 / 4)
+
+
+def test_overthinking_from_train_ignores_solutions_lost_before_train_budget():
+    # Example 0 is solved only before the training budget; example 1 is solved at T_train and lost later.
+    outcomes = [[True, False, False], [False, True, False], [False, False, True]]
+    report = evaluate_iterations(*_iteration_batch(outcomes), iterations=[4, 8, 16], train_iterations=8)
+
+    assert report["train_iterations"] == 8
+    assert report["ever_strict_rate"] == pytest.approx(1.0)
+    assert report["final_strict_rate"] == pytest.approx(1 / 3)
+    # Consecutive transitions still show the 4 -> 8 loss as a diagnostic...
+    assert report["transitions"][0]["correct_to_incorrect"] == 1
+    # ...but overthinking anchored at T_train only counts example 1.
+    assert len(report["overthinking_from_train"]) == 1
+    anchored = report["overthinking_from_train"][0]
+    assert (anchored["from_iteration"], anchored["to_iteration"]) == (8, 16)
+    assert anchored["solved_at_from"] == 1
+    assert anchored["correct_to_incorrect"] == 1
+    assert anchored["incorrect_to_correct"] == 1
+    assert anchored["regression_rate"] == pytest.approx(1.0)
+
+
+def test_evaluate_iterations_rejects_invalid_iteration_labels():
+    x_batch, y_batch, step_logits = _iteration_batch([[False, True, True]])
+    with pytest.raises(ValueError):
+        evaluate_iterations(x_batch, y_batch, step_logits, iterations=[4, 8, 16], train_iterations=6)
+    with pytest.raises(ValueError):
+        evaluate_iterations(x_batch, y_batch, step_logits, iterations=[1, 4, 2])
+
+
+def test_failure_flags_are_reported_independently():
+    walls = _open_grid_with_border(7)
+    start, goal = (1, 1), (1, 5)
+
+    # A gap alone is a disconnection only: degree deficits next to the gap are not extra flags.
+    gap = _mask_from_cells(7, [(1, 1), (1, 2), (1, 4), (1, 5)])
+    res_gap = validate_predicted_mask(walls, start, goal, gap, optimal_length=4)
+    assert res_gap.failure_flags == ("disconnected",)
+
+    # Gap plus a wall cell on the path: both problems are reported.
+    walls_on_path = walls.copy()
+    walls_on_path[1, 4] = True
+    res_both = validate_predicted_mask(walls_on_path, start, goal, gap, optimal_length=4)
+    assert res_both.failure_flags == ("wall_violation", "disconnected")
+    assert res_both.failure_reason == "wall_violation"
+
+    # Missing goal plus a branch: both are reported, the branch is still detected.
+    branch_no_goal = _mask_from_cells(7, [(1, 1), (1, 2), (1, 3), (2, 3), (1, 4)])
+    res_branch = validate_predicted_mask(walls, start, goal, branch_no_goal, optimal_length=4)
+    assert res_branch.failure_flags == ("missing_endpoint", "interior_degree")
+    assert res_branch.failure_reason == "missing_endpoint"
+
+    # A valid path carries no flag.
+    path = _mask_from_cells(7, [(1, 1), (1, 2), (1, 3), (1, 4), (1, 5)])
+    assert validate_predicted_mask(walls, start, goal, path, optimal_length=4).failure_flags == ()
+
+
+def test_probability_threshold_maps_to_logit_threshold():
+    tau = 0.7
+    logit_tau = float(np.log(tau / (1 - tau)))
+    # sigmoid(z) >= tau  <=>  z >= log(tau / (1 - tau)); a logit exactly at the threshold is selected.
+    logits = np.array([-1.0, 0.0, logit_tau - 1e-6, logit_tau, 2.0])
+    assert binarize_logits(logits, logit_threshold=logit_tau).tolist() == [False, False, False, True, True]
 
 
 def test_extract_endpoints_rejects_invalid_masks():

@@ -8,9 +8,15 @@ from src.evaluation.metrics import (
     evaluate_sample,
     summarize_records,
 )
-from src.evaluation.validator import ValidationResult, extract_endpoints, validate_predicted_mask
+from src.evaluation.validator import (
+    FAILURE_PRECEDENCE,
+    ValidationResult,
+    extract_endpoints,
+    validate_predicted_mask,
+)
 
 __all__ = [
+    "FAILURE_PRECEDENCE",
     "ValidationResult",
     "binarize_logits",
     "compute_pixel_metrics",

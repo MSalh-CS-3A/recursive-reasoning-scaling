@@ -9,6 +9,11 @@ Implements the evaluation contract in docs/EXPERIMENTS.md (issue #3):
 - The degenerate case start == goal is handled explicitly.
 - A separate permissive connectivity diagnostic is reported without ever being
   conflated with strict solve rate.
+
+Failure flags are computed independently of each other, so a single prediction
+can carry several of them (for example a wall violation and a gap). The single
+``failure_reason`` is the first flag in ``FAILURE_PRECEDENCE``, kept for compact
+tables; aggregate failure statistics should use ``failure_flags``.
 """
 
 from __future__ import annotations
@@ -19,6 +24,31 @@ from dataclasses import dataclass
 import numpy as np
 
 from src.data.maze import Coord
+
+
+# Fixed precedence used only to pick the primary ``failure_reason``.
+# - empty_prediction: no cell selected (exclusive: the other checks are vacuous).
+# - wall_violation: at least one selected cell is a wall.
+# - missing_endpoint: start or goal is not selected.
+# - start_equals_goal_extra_cells: start == goal but more than that cell is selected.
+# - disconnected: the selected cells form more than one 4-connected component.
+# - endpoint_degree: a selected endpoint has more than one selected neighbour.
+# - interior_degree: a selected non-endpoint cell has more than two selected neighbours.
+# The two degree flags record excess degree (branches and cycles). Degree deficits are
+# not flagged separately: on a connected selection containing both endpoints they always
+# come with an excess somewhere, and otherwise they are already explained by
+# missing_endpoint or disconnected.
+FAILURE_PRECEDENCE: tuple[str, ...] = (
+    "empty_prediction",
+    "wall_violation",
+    "missing_endpoint",
+    "start_equals_goal_extra_cells",
+    "disconnected",
+    "endpoint_degree",
+    "interior_degree",
+)
+
+_NEIGHBOR_OFFSETS = ((-1, 0), (0, 1), (1, 0), (0, -1))
 
 
 @dataclass(frozen=True)
@@ -35,6 +65,7 @@ class ValidationResult:
     num_selected: int
     num_wall_violations: int
     num_components: int
+    failure_flags: tuple[str, ...] = ()
 
 
 def _to_bool_2d(array: np.ndarray, name: str) -> np.ndarray:
@@ -68,7 +99,7 @@ def _bfs_component(selected: set[Coord], origin: Coord, height: int, width: int)
     queue = deque([origin])
     while queue:
         r, c = queue.popleft()
-        for dr, dc in ((-1, 0), (0, 1), (1, 0), (0, -1)):
+        for dr, dc in _NEIGHBOR_OFFSETS:
             nr, nc = r + dr, c + dc
             if 0 <= nr < height and 0 <= nc < width:
                 nxt = (nr, nc)
@@ -89,6 +120,18 @@ def _count_components(selected: set[Coord], height: int, width: int) -> int:
     return components
 
 
+def _induced_degrees(selected: set[Coord], height: int, width: int) -> dict[Coord, int]:
+    """Degree of every selected cell in the induced 4-neighbor subgraph."""
+    degrees = {}
+    for r, c in selected:
+        degrees[(r, c)] = sum(
+            1
+            for dr, dc in _NEIGHBOR_OFFSETS
+            if 0 <= r + dr < height and 0 <= c + dc < width and (r + dr, c + dc) in selected
+        )
+    return degrees
+
+
 def validate_predicted_mask(
     walls: np.ndarray,
     start: Coord,
@@ -107,8 +150,7 @@ def validate_predicted_mask(
         if not (0 <= cell[0] < height and 0 <= cell[1] < width):
             raise ValueError(f"{label} coordinate out of bounds: {cell} for grid {wall_grid.shape}")
 
-    selected_coords = np.argwhere(pred_grid)
-    selected: set[Coord] = {(int(r), int(c)) for r, c in selected_coords}
+    selected: set[Coord] = {(int(r), int(c)) for r, c in np.argwhere(pred_grid)}
     num_selected = len(selected)
     num_wall_violations = int((pred_grid & wall_grid).sum())
 
@@ -124,76 +166,39 @@ def validate_predicted_mask(
             num_selected=0,
             num_wall_violations=0,
             num_components=0,
+            failure_flags=("empty_prediction",),
         )
 
     num_components = _count_components(selected, height, width)
-
-    if num_wall_violations > 0:
-        return ValidationResult(
-            strict_valid=False,
-            optimal=False,
-            permissive_connected=False,
-            predicted_length=None,
-            optimal_length=optimal_length,
-            length_ratio=None,
-            failure_reason="wall_violation",
-            num_selected=num_selected,
-            num_wall_violations=num_wall_violations,
-            num_components=num_components,
-        )
-
-    if start not in selected or goal not in selected:
-        return ValidationResult(
-            strict_valid=False,
-            optimal=False,
-            permissive_connected=False,
-            predicted_length=None,
-            optimal_length=optimal_length,
-            length_ratio=None,
-            failure_reason="missing_endpoint",
-            num_selected=num_selected,
-            num_wall_violations=0,
-            num_components=num_components,
-        )
+    endpoints_selected = start in selected and goal in selected
 
     # Permissive connectivity: all selected cells are traversable, endpoints are selected,
     # and goal is reachable from start within the predicted mask (still no BFS repair).
-    start_component = _bfs_component(selected, start, height, width)
-    permissive_connected = goal in start_component
+    goal_reachable = endpoints_selected and goal in _bfs_component(selected, start, height, width)
+    permissive_connected = num_wall_violations == 0 and goal_reachable
 
-    # Explicit handling of the degenerate start == goal case.
+    flags: set[str] = set()
+    if num_wall_violations > 0:
+        flags.add("wall_violation")
+    if not endpoints_selected:
+        flags.add("missing_endpoint")
+    if num_components > 1:
+        flags.add("disconnected")
     if start == goal:
-        if num_selected == 1:
-            pred_len = 0
-            is_opt = optimal_length == 0 if optimal_length is not None else False
-            ratio = 1.0 if optimal_length == 0 else None
-            return ValidationResult(
-                strict_valid=True,
-                optimal=is_opt,
-                permissive_connected=True,
-                predicted_length=pred_len,
-                optimal_length=optimal_length,
-                length_ratio=ratio,
-                failure_reason=None,
-                num_selected=1,
-                num_wall_violations=0,
-                num_components=1,
-            )
-        return ValidationResult(
-            strict_valid=False,
-            optimal=False,
-            permissive_connected=True,
-            predicted_length=None,
-            optimal_length=optimal_length,
-            length_ratio=None,
-            failure_reason="start_equals_goal_extra_cells",
-            num_selected=num_selected,
-            num_wall_violations=0,
-            num_components=num_components,
-        )
+        # Explicit handling of the degenerate start == goal case: only that cell may be selected.
+        if num_selected > 1:
+            flags.add("start_equals_goal_extra_cells")
+    else:
+        # A connected selection containing both distinct endpoints, with deg(endpoint) <= 1 and
+        # deg(interior) <= 2, is exactly a simple start-goal path (deg 1 / deg 2 everywhere).
+        degrees = _induced_degrees(selected, height, width)
+        if any(degrees[cell] > 1 for cell in (start, goal) if cell in selected):
+            flags.add("endpoint_degree")
+        if any(deg > 2 for cell, deg in degrees.items() if cell != start and cell != goal):
+            flags.add("interior_degree")
 
-    # Strict connectivity: single connected component covering all selected cells.
-    if not permissive_connected or len(start_component) != num_selected:
+    failure_flags = tuple(flag for flag in FAILURE_PRECEDENCE if flag in flags)
+    if failure_flags:
         return ValidationResult(
             strict_valid=False,
             optimal=False,
@@ -201,50 +206,11 @@ def validate_predicted_mask(
             predicted_length=None,
             optimal_length=optimal_length,
             length_ratio=None,
-            failure_reason="disconnected",
+            failure_reason=failure_flags[0],
             num_selected=num_selected,
-            num_wall_violations=0,
+            num_wall_violations=num_wall_violations,
             num_components=num_components,
-        )
-
-    # Exact simple-path degree characterization on a connected subgraph with distinct endpoints:
-    # deg(start) == 1, deg(goal) == 1, and deg(v) == 2 for every interior vertex v.
-    degrees = {}
-    for cell in selected:
-        r, c = cell
-        deg = 0
-        for dr, dc in ((-1, 0), (0, 1), (1, 0), (0, -1)):
-            nr, nc = r + dr, c + dc
-            if 0 <= nr < height and 0 <= nc < width and (nr, nc) in selected:
-                deg += 1
-        degrees[cell] = deg
-
-    if degrees[start] != 1 or degrees[goal] != 1:
-        return ValidationResult(
-            strict_valid=False,
-            optimal=False,
-            permissive_connected=True,
-            predicted_length=None,
-            optimal_length=optimal_length,
-            length_ratio=None,
-            failure_reason="endpoint_degree",
-            num_selected=num_selected,
-            num_wall_violations=0,
-            num_components=1,
-        )
-
-    if any(deg != 2 for cell, deg in degrees.items() if cell != start and cell != goal):
-        return ValidationResult(
-            strict_valid=False,
-            optimal=False,
-            permissive_connected=True,
-            predicted_length=None,
-            optimal_length=optimal_length,
-            length_ratio=None,
-            failure_reason="interior_degree",
-            num_selected=num_selected,
-            num_wall_violations=0,
-            num_components=1,
+            failure_flags=failure_flags,
         )
 
     predicted_length = num_selected - 1
@@ -253,7 +219,10 @@ def validate_predicted_mask(
         length_ratio = None
     else:
         optimal = predicted_length == optimal_length
-        length_ratio = predicted_length / optimal_length if optimal_length > 0 else None
+        if optimal_length > 0:
+            length_ratio = predicted_length / optimal_length
+        else:
+            length_ratio = 1.0 if predicted_length == 0 else None
 
     return ValidationResult(
         strict_valid=True,
@@ -266,4 +235,5 @@ def validate_predicted_mask(
         num_selected=num_selected,
         num_wall_violations=0,
         num_components=1,
+        failure_flags=(),
     )
