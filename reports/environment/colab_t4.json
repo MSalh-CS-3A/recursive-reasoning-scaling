@@ -1,0 +1,87 @@
+{
+  "environment": {
+    "timestamp_utc": "2026-12-23T11:36:08+00:00",
+    "git_commit": null,
+    "os": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "processor": "x86_64",
+    "cpu_cores": 2,
+    "torch_num_threads": 1,
+    "python": "3.13.18",
+    "numpy": "2.4.6",
+    "torch": "2.14.1+cu130",
+    "cuda_compiled": "13.0",
+    "cuda_available": true,
+    "device_used": "cuda",
+    "gpu": {
+      "name": "Tesla T4",
+      "total_memory_mb": 14912.7,
+      "compute_capability": "7.5",
+      "device_count": 1
+    }
+  },
+  "warmup": 3,
+  "repeats": 10,
+  "benchmarks": [
+    {
+      "name": "smoke_w16_b8_t4",
+      "hidden_channels": 16,
+      "batch_size": 8,
+      "iterations": 4,
+      "grid_size": 15,
+      "params": 5537,
+      "median_step_ms": 3.42,
+      "mean_step_ms": 3.42,
+      "samples_per_sec": 2341.1,
+      "peak_gpu_memory_mb": 1.85,
+      "est_smoke_32_50ep_min": 0.01,
+      "est_pilot_1k_50ep_min": 0.36,
+      "est_full_10k_50ep_min": 3.56
+    },
+    {
+      "name": "pilot_w16_b16_t8",
+      "hidden_channels": 16,
+      "batch_size": 16,
+      "iterations": 8,
+      "grid_size": 15,
+      "params": 5537,
+      "median_step_ms": 5.78,
+      "mean_step_ms": 5.77,
+      "samples_per_sec": 2769.3,
+      "peak_gpu_memory_mb": 6.42,
+      "est_smoke_32_50ep_min": 0.01,
+      "est_pilot_1k_50ep_min": 0.3,
+      "est_full_10k_50ep_min": 3.01
+    },
+    {
+      "name": "pilot_w32_b16_t8",
+      "hidden_channels": 32,
+      "batch_size": 16,
+      "iterations": 8,
+      "grid_size": 15,
+      "params": 20289,
+      "median_step_ms": 8.41,
+      "mean_step_ms": 8.39,
+      "samples_per_sec": 1901.8,
+      "peak_gpu_memory_mb": 21.92,
+      "est_smoke_32_50ep_min": 0.01,
+      "est_pilot_1k_50ep_min": 0.44,
+      "est_full_10k_50ep_min": 4.38
+    },
+    {
+      "name": "pilot_w64_b64_t8",
+      "hidden_channels": 64,
+      "batch_size": 64,
+      "iterations": 8,
+      "grid_size": 15,
+      "params": 77441,
+      "median_step_ms": 19.35,
+      "mean_step_ms": 19.3,
+      "samples_per_sec": 3307.4,
+      "peak_gpu_memory_mb": 116.11,
+      "est_smoke_32_50ep_min": 0.02,
+      "est_pilot_1k_50ep_min": 0.26,
+      "est_full_10k_50ep_min": 2.53
+    }
+  ]
+}
