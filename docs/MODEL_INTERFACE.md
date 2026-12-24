@@ -32,7 +32,7 @@ flowchart TB
 1. **Logits, not probabilities.** Outputs are raw scores before the sigmoid. The evaluator selects pixels with `logit >= log(τ / (1 − τ))` ([LOSS_AND_EVALUATION.md](LOSS_AND_EVALUATION.md)); probabilities would be thresholded wrongly without any error.
 2. **Index `t − 1` holds iteration `t`.** The sequence starts after the first application of the iterated block. The readout of the initial state `h₀` is not included, so the time axis has exactly `T` entries.
 3. **No dependence on the total budget.** The logits after `t` iterations are the same whether the model was asked for `t` or for `T > t` iterations. This rules out, for example, step sizes or schedules that depend on `T`. It makes one forward pass at the largest budget equivalent to every smaller budget.
-4. **Models that do not iterate** ignore `steps` and return a time axis of length 1 with `return_all=True`. The training and evaluation code stays the same for every model.
+4. **Models that do not iterate** ignore `steps` and return a time axis of length 1 with `return_all=True`.
 5. **No architecture or loss is prescribed.** The training loop chooses which steps enter the loss.
 
 ## Training
@@ -49,7 +49,18 @@ loss_mean = torch.stack([loss_fn(seq[:, t], y) for t in range(seq.shape[1])]).me
 
 ## Evaluation
 
-One pass at the largest budget gives every budget:
+Evaluate the feedforward baseline M0 once per batch. Its single prediction has no iteration budget.
+
+```python
+from src.evaluation import evaluate_batch
+
+model.eval()
+with torch.no_grad():
+    logits = model(x)                                     # [B, 1, H, W]
+summary, records = evaluate_batch(x, y, logits, optimal_lengths=lengths)
+```
+
+For recurrent models M1 and M2, one pass at the largest budget gives every budget:
 
 ```python
 from src.evaluation import evaluate_iterations
@@ -76,7 +87,7 @@ Latency and memory per budget must still be measured with separate calls `model(
 
 ## Checking a model
 
-Each model's tests should call `check_model_contract`:
+Each model's tests should call `check_model_contract` with `steps >= 2`. At one iteration both model types return a sequence of length 1, so the checker cannot distinguish them. Calling `model(x, steps=1)` is valid for inference.
 
 ```python
 from src.models import check_model_contract
