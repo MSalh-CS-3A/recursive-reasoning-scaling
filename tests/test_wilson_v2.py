@@ -86,11 +86,11 @@ def test_exact_matching_is_balanced_and_held_out():
     samples = {split: [] for split in SPLIT_CELLS}
     for split, cells in SPLIT_CELLS.items():
         for cell in cells:
-            l, e = cell.split("-")
+            length_band, e = cell.split("-")
             samples[split].append({"id": f"{split}-{cell}", "split": split, "size": 15,
-                                   "L": {"low": 14, "medium": 18, "high": 24}[l],
+                                   "L": {"low": 14, "medium": 18, "high": 24}[length_band],
                                    "E_min": {"low": 10, "medium": 20, "high": 30}[e],
-                                   "l_band": l, "e_band": e})
+                                   "l_band": length_band, "e_band": e})
     for size in (21, 31):
         split = f"test_size_{size}"
         samples[split] = [{"id": split, "split": split, "size": size, "L": 18, "E_min": 20}]

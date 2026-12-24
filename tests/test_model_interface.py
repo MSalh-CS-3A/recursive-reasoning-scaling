@@ -200,3 +200,17 @@ def test_one_forward_pass_feeds_the_budget_sweep():
     assert report["iterations"] == budgets
     assert [step["iteration"] for step in report["per_step"]] == budgets
     assert [tr["from_iteration"] for tr in report["transitions"]] == budgets[:-1]
+
+
+@pytest.mark.parametrize("size", [15, 21, 31])
+def test_recurrent_readouts_keep_gradients_for_intermediate_supervision(size):
+    torch.manual_seed(0)
+    model = ToyIterative()
+    x, y, _ = _maze_batch(size)
+    sequence = model(x, steps=4, return_all=True)
+    assert sequence.shape == (len(x), 4, 1, size, size)
+    for logits in sequence.unbind(dim=1):
+        loss = nn.functional.binary_cross_entropy_with_logits(logits, y)
+        gradient, = torch.autograd.grad(loss, model.update.weight, retain_graph=True)
+        assert torch.isfinite(gradient).all()
+        assert gradient.abs().sum() > 0
