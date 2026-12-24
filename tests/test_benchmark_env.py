@@ -1,8 +1,12 @@
 """Tests for scripts/benchmark_env.py (issue #1)."""
 
+import json
+import sys
+
 import torch
 
-from scripts.benchmark_env import format_markdown, resolve_device, run_benchmark
+from scripts.benchmark_env import main
+from src.training.benchmark import format_markdown, resolve_device, run_benchmark
 
 
 def test_cpu_benchmark_and_markdown_summary():
@@ -27,3 +31,15 @@ def test_resolve_device_auto_returns_valid_device():
     assert device.type in {"cpu", "cuda"}
     if not torch.cuda.is_available():
         assert device.type == "cpu"
+
+
+def test_benchmark_cli_saves_cpu_report(tmp_path, monkeypatch, capsys):
+    output = tmp_path / "runs" / "smoke.json"
+    monkeypatch.setattr(sys, "argv", [
+        "benchmark_env", "--device", "cpu", "--warmup", "0", "--repeats", "1", "--output", str(output)
+    ])
+    main()
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["environment"]["device_used"] == "cpu"
+    assert report["warmup"] == 0 and report["repeats"] == 1
+    assert format_markdown(report) in capsys.readouterr().out

@@ -16,3 +16,5 @@ wandb/
 *.pth
 *.ckpt
 papers/*.pdf
+.ruff_cache/
+test-results.xml
