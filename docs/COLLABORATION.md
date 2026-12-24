@@ -19,7 +19,7 @@ Implement recurrent shared block, compare M0/M1 at comparable parameter and comp
 Implement final-only vs intermediate supervision on identical recurrent architecture, train M1/M2, own ID/OOD inference sweep and overthinking analysis. Optional training iteration or gradient policy sensitivity only after P0. Coordinate checkpoint/config interfaces with A.
 
 ## Shared scientific protocol
-One training harness, one data contract, frozen topology-disjoint splits, common metrics. Proposed dataset sample: (x, y, metadata), x [3,H,W], y [1,H,W]; model accepts [B,3,H,W], outputs logits [B,1,H,W], with optional per-step logits for recurrent models. Proposed API in [MODEL_INTERFACE.md](MODEL_INTERFACE.md), to finalize in #13; no test tuning. Record compute hardware, seed, config, dataset hash and commit for every run. Compare timings on same hardware. Both analyze failures and report limitations.
+Both contributors use the same training harness, frozen topology-disjoint splits and common metrics. Follow the [model and data interface](MODEL_INTERFACE.md) adopted in #21 for #13. Tune on validation only. Record hardware, seed, configuration, dataset hash and commit for each run. Compare timings on the same hardware. Both contributors analyze failures and report limitations.
 
 ## Workflow
 One short-lived branch per issue, reciprocal PR review, no permanent develop branch. Keep decisions in DECISIONS.md and share artifacts outside Git. Suggested two short meetings weekly. Suggested reading: both read TRM and relevant maze work; A focuses HRM/TRM/STRM, B focuses recurrent algorithm extrapolation and overthinking; verify references and explain findings to each other. Main results target Dec 15, exam Dec 18, report Dec 31.

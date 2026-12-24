@@ -5,7 +5,6 @@ import csv
 import hashlib
 import json
 import platform
-import subprocess
 from collections import Counter
 from pathlib import Path
 from random import Random
@@ -21,9 +20,10 @@ import yaml
 
 from scripts.study_maze_difficulty import derived_seed, sha256, write_csv, write_json
 from src.data.maze import features, generate_maze, path_mask, sample_endpoints, solve_bfs, validate_perfect_maze
+from src.revision import git_commit_sha
 
 BANDS = ("low", "medium", "high")
-CELLS = tuple(f"{l}-{e}" for l in BANDS for e in BANDS)
+CELLS = tuple(f"{length_band}-{e}" for length_band in BANDS for e in BANDS)
 SPLIT_CELLS = {
     "train": ("low-low", "low-medium", "medium-low", "medium-medium"),
     "validation": ("low-low", "low-medium", "medium-low", "medium-medium"),
@@ -110,6 +110,7 @@ def split_slots(config: dict) -> dict[str, list[str]]:
 
 
 def build_dataset(config: dict, calibration_dir: Path, destination: Path) -> dict:
+    revision = git_commit_sha(required=True)  # fail before generating data without provenance
     checked_config(config)
     if destination.exists():
         raise FileExistsError(f"Frozen dataset already exists: {destination}; choose a new destination")
@@ -209,7 +210,7 @@ def build_dataset(config: dict, calibration_dir: Path, destination: Path) -> dic
             "generation_seconds": round(elapsed_generation, 3),
             "total_seconds": round(perf_counter() - started, 3),
             "python": platform.python_version(), "numpy": np.__version__,
-            "git_base": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
+            "git_base": revision,
             "source_sha256": {str(path.relative_to(root)): sha256(path) for path in sources},
             "candidate_counts_per_cell": {cell: candidates[cell] for cell in CELLS},
             "full_quota_rejections": {cell: full[cell] for cell in CELLS},
