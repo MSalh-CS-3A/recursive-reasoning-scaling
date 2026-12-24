@@ -3,10 +3,22 @@
 import json
 import sys
 
+import pytest
 import torch
 
 from scripts.benchmark_env import main
+from src.models import check_model_contract
+from src.models.benchmark import BenchmarkRecurrentCNN
 from src.training.benchmark import format_markdown, resolve_device, run_benchmark
+
+
+def test_benchmark_network_follows_the_model_contract():
+    torch.manual_seed(0)
+    model = BenchmarkRecurrentCNN(hidden_channels=8, default_steps=4)
+    x = torch.rand(2, 3, 15, 15)
+    assert check_model_contract(model, x, steps=4) is True
+    with pytest.raises(ValueError, match="steps"):
+        model(x, steps=0)
 
 
 def test_cpu_benchmark_and_markdown_summary():

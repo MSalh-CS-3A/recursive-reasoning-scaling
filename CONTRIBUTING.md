@@ -15,11 +15,11 @@ Work from the repository root. See [setup](README.md#run-locally) for the enviro
 | `notebooks/` | [Run launchers](notebooks/README.md) that import from `src/`, set parameters and show results |
 | `tests/` | Small deterministic fixtures, regression tests and CPU integration checks |
 
-Keep imports side-effect free. Loading a module must be possible without a GPU, the full dataset, a network connection or a running notebook. Run commands as `python -m scripts.<module>` from the repository root. Keep paths configurable. The synthetic benchmark in `src/models/benchmark.py` estimates compute costs. Its timing results cannot establish maze-solving accuracy.
+Keep imports side-effect free. Loading a module must be possible without a GPU, the full dataset, a network connection or a running notebook. Run commands as `python -m scripts.<module>` from the repository root. Keep paths configurable. `src/training/benchmark.py` estimates compute costs by timing synthetic optimizer steps of `BenchmarkRecurrentCNN`. Its timing results cannot establish maze-solving accuracy.
 
 ## Architecture source and saved weights
 
-Commit the Python definition of a network to `src/models/`. For instance, the benchmark imports `BenchmarkRecurrentCNN` from `src.models.benchmark`. The training code owns serialization and reconstruction.
+Commit the Python definition of a network to `src/models/`. For instance, the benchmark imports `BenchmarkRecurrentCNN`, which follows the [model contract](docs/MODEL_INTERFACE.md), from `src.models.benchmark`. The training code owns serialization and reconstruction.
 
 Use a separate directory per run, such as `checkpoints/m1-seed42/best.pt` for the selected weights and `checkpoints/m1-seed42/last.ckpt` for resume state. The resume checkpoint should include model state, optimizer, schedule and random generator state where applicable. Store the matching config, data ID and Git SHA with the run. Pass storage locations explicitly so Colab can use persistent storage. In a notebook, import the runner and pass the checkpoint path as a parameter.
 
@@ -57,6 +57,6 @@ OMP_NUM_THREADS=1 python -m pytest -q
 git diff --check
 ```
 
-Ruff checks Python and notebook cells for errors. Pytest checks the scientific code and inspects notebook source without starting training. Static checks catch common misplaced definitions and optimizer calls. Reviewers also check for duplicated logic and verify that the imported run function reproduces the notebook from a fresh kernel.
+Ruff checks Python and notebook cells for errors. Pytest checks the scientific code, inspects notebook source and runs the synthetic CPU smoke notebook from `notebooks/`, where Jupyter starts the kernel. It starts no training. Static checks catch common misplaced definitions and optimizer calls. Reviewers also check for duplicated logic and verify that the imported run function reproduces the notebook from a fresh kernel.
 
-Each run retains its pytest XML report for seven days when available. After a successful push to `main`, GitHub Actions delivers a source archive named `maze-<commit SHA>` for 14 days. Download the artifact from the workflow run, unzip it and extract `maze.tar.gz`. Start from the extracted `maze/` directory with the dependencies installed. Git embeds the commit SHA in `src/revision.py` when creating the archive. Compare it with the artifact name before a run. Supply the frozen dataset separately for experiments. The archive contains source, tests, docs, configs and launchers. GPU allocation and experiment launches stay manual.
+Each run retains its pytest XML report for seven days when available. CI extracts the source archive and runs the test suite inside it. After a successful push to `main`, GitHub Actions delivers that archive as `maze-<commit SHA>` for 14 days. Downloading an artifact requires a GitHub login: use the workflow run page or `gh run download <run-id> --name maze-<commit SHA>`. Unzip the download and extract `maze.tar.gz`. Start from the extracted `maze/` directory with the dependencies installed. Git embeds the commit SHA in `src/revision.py` when creating the archive. Compare it with the artifact name before a run. Supply the frozen dataset separately for experiments. The archive contains source, tests, docs, configs and launchers. GPU allocation and experiment launches stay manual.

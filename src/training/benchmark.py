@@ -91,7 +91,7 @@ def benchmark_profile(
 
     def train_step() -> None:
         optimizer.zero_grad(set_to_none=True)
-        logits = model(x, iterations=iterations)
+        logits = model(x, steps=iterations)
         loss = loss_fn(logits, y)
         loss.backward()
         optimizer.step()

@@ -184,6 +184,7 @@ def split_summary(rows, x, y):
 
 
 def build_dataset_v2(config: dict, calibration_dir: Path, destination: Path) -> dict:
+    revision = git_commit_sha(required=True)  # fail before generating data without provenance
     checked_config(config)
     if config["difficulty_metric"] != "E_min" or any(size <= config["raster_size"] or size % 2 == 0 or n < 1
                                                        for size, n in size_splits(config).values()):
@@ -224,7 +225,7 @@ def build_dataset_v2(config: dict, calibration_dir: Path, destination: Path) -> 
                     "generation_diagnostics": diagnostics, "accepted": sum(r["n"] for r in summaries.values()),
                     "total_seconds": round(perf_counter() - started, 3), "python": platform.python_version(),
                     "numpy": np.__version__, "device": "CPU",
-                    "git_base": git_commit_sha(),
+                    "git_base": revision,
                     "source_sha256": {str(p.relative_to(root)): sha256(p) for p in sources}}
         write_json(staging / "dataset.json", metadata)
         if destination.exists():

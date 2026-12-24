@@ -25,9 +25,9 @@ Read docs/COLLABORATION.md before choosing an issue. Foundation ownership is tem
 
 - Implement predictors and shared layers in `src/models/`, objectives and optimization in `src/training/`, data access in `src/data/`, metrics and validation in `src/evaluation/`. Keep dependencies flowing from launchers to `src/`. Keep `scripts/` focused on command-line entry points, generation and reporting.
 - Keep architecture source (Python classes and reusable layers) in `src/models/`. Store learned parameters, optimizer state and resumable snapshots under `checkpoints/<run_id>/` by default or in configured external storage. Keep weights out of Git and source archives. A notebook imports the runner and passes a checkpoint path.
-- Use notebooks only to import, configure, launch and display. Follow [the notebook example](notebooks/cpu_smoke.ipynb). Move model construction, epoch loops, checkpoint logic, metric computation and plots into importable functions. Clear execution counts and outputs. Run from a fresh kernel at the repository root.
+- Use notebooks only to import, configure, launch and display. Follow [the notebook example](notebooks/cpu_smoke.ipynb). Move model construction, epoch loops, checkpoint logic, metric computation and plots into importable functions. Clear execution counts and outputs. Start with the example's root cell and run all cells from a fresh kernel.
 - Honor the [merged model contract](docs/MODEL_INTERFACE.md). A batch contains `(x, y, metadata)`. Feed only `x` to the predictor. Return raw logits. Evaluate M0 once and use `select_iterations` on recurrent sequences. Classify with `check_model_contract` at two or more steps.
-- Use one-based iteration labels. Report first observed success for sparse sweeps and exact first success only when every step is evaluated. Measure latency separately at each budget. Count how often solved mazes become unsolved at later steps.
+- Use one-based iteration labels. The following reporting rules come from the [loss and evaluation proposal](docs/LOSS_AND_EVALUATION.md) and become binding once the team adopts it: report first observed success for sparse sweeps and exact first success only when every step is evaluated, measure latency separately at each budget and count how often solved mazes become unsolved at later steps.
 
 ## Before handing off
 

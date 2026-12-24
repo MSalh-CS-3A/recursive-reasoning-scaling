@@ -110,6 +110,7 @@ def split_slots(config: dict) -> dict[str, list[str]]:
 
 
 def build_dataset(config: dict, calibration_dir: Path, destination: Path) -> dict:
+    revision = git_commit_sha(required=True)  # fail before generating data without provenance
     checked_config(config)
     if destination.exists():
         raise FileExistsError(f"Frozen dataset already exists: {destination}; choose a new destination")
@@ -209,7 +210,7 @@ def build_dataset(config: dict, calibration_dir: Path, destination: Path) -> dic
             "generation_seconds": round(elapsed_generation, 3),
             "total_seconds": round(perf_counter() - started, 3),
             "python": platform.python_version(), "numpy": np.__version__,
-            "git_base": git_commit_sha(),
+            "git_base": revision,
             "source_sha256": {str(path.relative_to(root)): sha256(path) for path in sources},
             "candidate_counts_per_cell": {cell: candidates[cell] for cell in CELLS},
             "full_quota_rejections": {cell: full[cell] for cell in CELLS},

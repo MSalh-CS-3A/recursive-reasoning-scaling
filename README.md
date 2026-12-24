@@ -17,7 +17,7 @@ OMP_NUM_THREADS=1 python -m pytest -q
 python -m scripts.benchmark_env --device cpu --warmup 1 --repeats 2
 ```
 
-For a small synthetic timing run, open [the CPU notebook](notebooks/cpu_smoke.ipynb) in a kernel started from the repository root. Keep models, training and evaluation in `src/`. Each notebook imports those functions, supplies configuration and displays results.
+For a small synthetic timing run, open [the CPU notebook](notebooks/cpu_smoke.ipynb) in Jupyter or VS Code and run all cells. Its first cell finds the repository root. Keep models, training and evaluation in `src/`. Each notebook imports those functions, supplies configuration and displays results.
 
 - [Model inputs, logits and iteration indexing](docs/MODEL_INTERFACE.md)
 - [Coding rules, tests and continuous delivery](CONTRIBUTING.md)
