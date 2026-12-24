@@ -1,6 +1,6 @@
-# Model interface (proposal, issue #13)
+# Model interface (issue #13)
 
-Status: proposal, pending team agreement in [issue #13](https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/issues/13). Which models we train is discussed separately in [issue #20](https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/issues/20); this interface does not depend on that choice. Code: [`src/models/interface.py`](../src/models/interface.py), tests: [`tests/test_model_interface.py`](../tests/test_model_interface.py).
+Status: adopted in [PR #21](https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/pull/21) for [issue #13](https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/issues/13). Which models we train is discussed separately in [issue #20](https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/issues/20); this interface does not depend on that choice. Code: [`src/models/interface.py`](../src/models/interface.py), tests: [`tests/test_model_interface.py`](../tests/test_model_interface.py).
 
 ## Call signature
 

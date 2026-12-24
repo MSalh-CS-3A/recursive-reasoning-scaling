@@ -5,7 +5,6 @@ import csv
 import hashlib
 import json
 import platform
-import subprocess
 from pathlib import Path
 from time import perf_counter
 
@@ -21,6 +20,7 @@ from src.data.maze import (
     GENERATORS, features, generate_maze, path_mask, sample_endpoints,
     solve_bfs, validate_perfect_maze,
 )
+from src.revision import git_commit_sha
 
 COLORS = {"dfs": "#2865a5", "prim": "#c5671d", "wilson": "#258064"}
 
@@ -100,8 +100,8 @@ def summarize(rows):
     for key in ("L", "E", "W", "path_junctions", "dead_ends", "manhattan"):
         for label, quantile in zip(("p10", "median", "p90"), quantiles(rows, key)):
             result[f"{key}_{label}"] = quantile
-    l, extra = values(rows, "L"), values(rows, "E")
-    result["pearson_L_E"] = round(float(np.corrcoef(l, extra)[0, 1]), 4) if l.std() and extra.std() else None
+    lengths, extra = values(rows, "L"), values(rows, "E")
+    result["pearson_L_E"] = round(float(np.corrcoef(lengths, extra)[0, 1]), 4) if lengths.std() and extra.std() else None
     return result
 
 
@@ -192,8 +192,8 @@ def plot_matched_examples(rows, destination):
         ax.set_title(f"L = {row['L']}   E = {row['E']}\n{row['id']}", fontsize=12)
         ax.set_axis_off()
     labels = ("Wall", "Unexpanded", "Off-path explored", "Optimal route", "Start", "Goal")
-    handles = [Line2D([0], [0], marker="s", markersize=9, linestyle="", color=c, label=l)
-               for c, l in zip(palette.colors, labels)]
+    handles = [Line2D([0], [0], marker="s", markersize=9, linestyle="", color=c, label=label)
+               for c, label in zip(palette.colors, labels)]
     fig.legend(handles=handles, loc="lower center", ncols=6, frameon=False, fontsize=9)
     fig.suptitle("Two Wilson mazes with the same optimal path length", fontsize=15, fontweight="bold")
     fig.tight_layout(rect=(0, 0.07, 1, 0.95))
@@ -240,7 +240,7 @@ def main():
         "samples_per_generator_size_seed": args.samples_per_seed, "samples": len(rows),
         "device": "CPU", "python": platform.python_version(), "numpy": np.__version__,
         "matplotlib": matplotlib.__version__, "platform": platform.platform(),
-        "git_base": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
+        "git_base": git_commit_sha(),
         "source_sha256": {str(p.relative_to(root)): sha256(p) for p in sources},
         "dataset_sha256": {p.name: sha256(p) for p in files},
         "generation_seconds": round(generation_sec, 3),
