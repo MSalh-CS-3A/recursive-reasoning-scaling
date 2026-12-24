@@ -9,7 +9,7 @@ import torch
 from torch import nn
 
 from src.data.maze import generate_maze, path_mask, sample_endpoints, solve_bfs
-from src.evaluation import evaluate_iterations
+from src.evaluation import evaluate_batch, evaluate_iterations
 from src.models import ModelContractError, check_model_contract, select_iterations
 
 
@@ -114,6 +114,24 @@ def test_iterative_model_follows_contract_at_several_sizes():
 def test_non_iterative_model_returns_one_step():
     torch.manual_seed(0)
     assert check_model_contract(ToyFeedforward(), _random_batch(), steps=8) is False
+
+
+def test_contract_requires_two_steps_but_single_iteration_inference_is_valid():
+    model = ToyIterative()
+    x = _random_batch()
+    with pytest.raises(ValueError, match="steps must be >= 2"):
+        check_model_contract(model, x, steps=1)
+    torch.testing.assert_close(model(x, steps=1), model(x, steps=1, return_all=True)[:, 0])
+
+
+def test_feedforward_baseline_is_evaluated_once():
+    model = ToyFeedforward().eval()
+    x, y, lengths = _maze_batch()
+    with torch.no_grad():
+        logits = model(x)
+        torch.testing.assert_close(model(x, steps=8, return_all=True), logits.unsqueeze(1))
+    summary, records = evaluate_batch(x, y, logits, optimal_lengths=lengths)
+    assert summary["n"] == len(records) == len(x)
 
 
 def test_contract_restores_training_mode():

@@ -87,14 +87,14 @@ def check_model_contract(
     and that running ``t`` iterations matches step ``t`` of the ``steps``-long sequence for each
     ``t`` in ``probe_steps`` (default: 1 and ``steps // 2``).
 
-    Returns True for a model that iterates and False for one that returns a single step.
+    Requires steps >= 2 to distinguish iterative models (True) from single-step models (False).
     Raises ModelContractError on the first violation.
     """
     if x.ndim != 4 or x.shape[1] != 3:
         raise ValueError(f"Expected x of shape (B, 3, H, W), got {tuple(x.shape)}")
-    if int(steps) < 1:
-        raise ValueError(f"steps must be >= 1, got {steps}")
     steps = int(steps)
+    if steps < 2:
+        raise ValueError(f"steps must be >= 2 to distinguish iterative and single-step models, got {steps}")
     batch, _, height, width = x.shape
     single_shape = (batch, 1, height, width)
 
@@ -127,17 +127,15 @@ def check_model_contract(
                 "Last step of return_all=True differs from model(x, steps)", sequence[:, -1], final, atol, rtol
             )
 
-            iterative = num_steps == steps and steps > 1
-            if not iterative:
-                if steps > 1:
-                    _check_close(
-                        "A model returning a single step must ignore steps, but model(x) differs from "
-                        f"model(x, steps={steps})",
-                        model(x),
-                        final,
-                        atol,
-                        rtol,
-                    )
+            if num_steps == 1:
+                _check_close(
+                    "A model returning a single step must ignore steps, but model(x) differs from "
+                    f"model(x, steps={steps})",
+                    model(x),
+                    final,
+                    atol,
+                    rtol,
+                )
                 return False
 
             probes = sorted({1, steps // 2} if probe_steps is None else {int(t) for t in probe_steps})
