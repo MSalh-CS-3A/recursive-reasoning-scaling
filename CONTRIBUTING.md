@@ -17,6 +17,14 @@ Work from the repository root. See [setup](README.md#run-locally) for the enviro
 
 Keep imports side-effect free. Loading a module must be possible without a GPU, the full dataset, a network connection or a running notebook. Run commands as `python -m scripts.<module>` from the repository root. Keep paths configurable. The synthetic benchmark in `src/models/benchmark.py` estimates compute costs. Its timing results cannot establish maze-solving accuracy.
 
+## Architecture source and saved weights
+
+Commit the Python definition of a network to `src/models/`. For instance, the benchmark imports `BenchmarkRecurrentCNN` from `src.models.benchmark`. The training code owns serialization and reconstruction.
+
+Use a separate directory per run, such as `checkpoints/m1-seed42/best.pt` for the selected weights and `checkpoints/m1-seed42/last.ckpt` for resume state. The resume checkpoint should include model state, optimizer, schedule and random generator state where applicable. Store the matching config, data ID and Git SHA with the run. Pass storage locations explicitly so Colab can use persistent storage. In a notebook, import the runner and pass the checkpoint path as a parameter.
+
+Git ignores the checkpoint and weight directories. CI checks tracked paths for common model file formats, even when force-added. Review the staged file list for any additional generated files before committing.
+
 ## Python and PyTorch
 
 - Use descriptive names, type public interfaces and document tensor axes, units, defaults and exceptions. Keep a single implementation of each scientific rule. Prefer a plain function when no state is needed.

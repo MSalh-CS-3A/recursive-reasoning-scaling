@@ -10,4 +10,6 @@ A run notebook has three jobs.
 
 Implement models in `src/models/` and training in `src/training/`. Put data preparation and metrics in their corresponding modules. When adding a training run, expose a callable in `src/training/` and test it on CPU before importing it into a notebook. Use the [output contract](../docs/MODEL_INTERFACE.md) for each predictor.
 
+The architecture definition lives in `src/models/`. To resume a run, pass its checkpoint path to the imported training function. Keep weights under `checkpoints/<run_id>/` or on persistent external storage. Avoid embedding tensors or checkpoint bytes in the notebook.
+
 Keep committed code cells valid Python. Move definitions, loops, comprehensions, PyTorch operations and optimizer calls into `src/`. Keep package installation, shell commands and credentials outside the notebook. Clear outputs and execution counts before committing. Run `python -m pytest -q tests/test_notebooks.py` from the root to check the cells.

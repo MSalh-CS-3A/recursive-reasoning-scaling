@@ -9,12 +9,15 @@ __pycache__/
 data/
 !src/data/
 checkpoints/
+weights/
 runs/
 outputs/
 wandb/
 *.pt
 *.pth
 *.ckpt
+*.safetensors
+*.onnx
 papers/*.pdf
 .ruff_cache/
 test-results.xml
