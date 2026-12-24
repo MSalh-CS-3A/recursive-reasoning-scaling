@@ -213,6 +213,7 @@ def main():
     if (args.samples_per_seed < 1 or len(set(args.sizes)) != len(args.sizes)
             or len(set(args.seeds)) != len(args.seeds)):
         parser.error("Use positive sample count and distinct sizes/seeds")
+    revision = git_commit_sha(required=True)  # fail before writing outputs without provenance
     args.output.mkdir(parents=True, exist_ok=True)
     args.report.mkdir(parents=True, exist_ok=True)
     started = perf_counter()
@@ -240,7 +241,7 @@ def main():
         "samples_per_generator_size_seed": args.samples_per_seed, "samples": len(rows),
         "device": "CPU", "python": platform.python_version(), "numpy": np.__version__,
         "matplotlib": matplotlib.__version__, "platform": platform.platform(),
-        "git_base": git_commit_sha(),
+        "git_base": revision,
         "source_sha256": {str(p.relative_to(root)): sha256(p) for p in sources},
         "dataset_sha256": {p.name: sha256(p) for p in files},
         "generation_seconds": round(generation_sec, 3),

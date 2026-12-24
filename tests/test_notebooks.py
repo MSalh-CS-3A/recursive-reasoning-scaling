@@ -1,8 +1,10 @@
-"""Keep notebooks small enough to review without executing user experiments in CI."""
+"""Keep notebooks small enough to review. Only the synthetic CPU smoke notebook is executed."""
 
 import ast
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -59,6 +61,23 @@ def test_notebooks_are_clean_python_launchers():
                 check_launcher(cell)
             except (SyntaxError, ValueError) as exc:
                 pytest.fail(f"{path.name}, cell {index}: {exc}")
+
+
+def test_smoke_notebook_runs_from_the_notebook_directory():
+    """Jupyter and VS Code start the kernel in notebooks/, not at the repository root."""
+    notebook = json.loads((ROOT / "notebooks" / "cpu_smoke.ipynb").read_text(encoding="utf-8"))
+    code = "\n".join("".join(cell["source"]) for cell in notebook["cells"] if cell["cell_type"] == "code")
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT / "notebooks",
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "`cpu_smoke`" in result.stdout
 
 
 @pytest.mark.parametrize(

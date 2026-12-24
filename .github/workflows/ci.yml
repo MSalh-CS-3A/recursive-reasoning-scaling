@@ -9,8 +9,11 @@ on:
 permissions:
   contents: read
 
+# Only pull request runs share a group, so a newer commit replaces an outdated check. Every other
+# run gets its own group: GitHub would otherwise replace a pending push to main with a newer one,
+# and that merged commit would never deliver its archive.
 concurrency:
-  group: checks-${{ github.workflow }}-${{ github.ref }}
+  group: checks-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -47,13 +50,14 @@ jobs:
           path: test-results.xml
           if-no-files-found: ignore
           retention-days: 7
-      - name: Bundle and verify tested source for Colab
+      - name: Bundle and test source archive for Colab
         run: |
           git archive --format=tar.gz --prefix=maze/ -o "$RUNNER_TEMP/maze.tar.gz" HEAD \
             README.md AGENTS.md CONTRIBUTING.md requirements*.txt docs src scripts tests notebooks configs papers/README.md
           tar -xzf "$RUNNER_TEMP/maze.tar.gz" -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/maze"
           python -c 'import os, sys; from src.revision import git_commit_sha; sys.exit(git_commit_sha() != os.environ["GITHUB_SHA"])'
+          python -m pytest -q -p no:cacheprovider
       - name: Deliver source archive
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7
