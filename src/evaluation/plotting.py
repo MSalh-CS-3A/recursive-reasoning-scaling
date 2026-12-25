@@ -333,6 +333,67 @@ def plot_qualitative_trajectory(
     return out
 
 
+def plot_overthinking_comparison(
+    aggregated: dict,
+    output_path: Path | str,
+    train_iterations: int = 8,
+    target_budget: int = 16,
+) -> Path:
+    """Compare M1 vs M2 overthinking regression rate (T_train -> target_budget) across splits."""
+    splits = [s for s in SPLIT_TITLES if any(s in m["splits"] for m in aggregated.values())]
+    iter_models = [name for name, info in aggregated.items() if info["is_iterative"]]
+    x = np.arange(len(splits))
+    width = 0.36 if len(iter_models) == 2 else 0.7 / max(1, len(iter_models))
+
+    fig, ax = plt.subplots(figsize=(8.6, 4.2))
+    for m_idx, model_name in enumerate(iter_models):
+        info = aggregated[model_name]
+        style = MODEL_STYLES.get(model_name, {"label": model_name, "color": None})
+        means, stds = [], []
+        for sp in splits:
+            ot = info["splits"].get(sp, {}).get("overthinking_from_train", {}).get(str(target_budget), {})
+            means.append((ot.get("mean") or 0.0) * 100.0)
+            stds.append((ot.get("std") or 0.0) * 100.0)
+        offset = (m_idx - (len(iter_models) - 1) / 2.0) * width
+        bars = ax.bar(
+            x + offset,
+            means,
+            width=width,
+            yerr=stds if any(s > 0 for s in stds) else None,
+            capsize=3,
+            label=style["label"],
+            color=style["color"],
+            alpha=0.9,
+        )
+        for bar, val, err in zip(bars, means, stds, strict=True):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                val + err + 2.0,
+                f"{val:.1f}%",
+                ha="center",
+                va="bottom",
+                fontsize=8.5,
+                fontweight="bold",
+            )
+
+    ax.set_xticks(x, [SPLIT_TITLES.get(s, s) for s in splits], rotation=12, ha="right")
+    ax.set_ylabel("Overthinking regression rate (%)")
+    ax.set_ylim(0.0, 116.0)
+    ax.set_title(
+        f"Overthinking from T_train={train_iterations} to T={target_budget} (lower is more stable)",
+        fontweight="bold",
+        pad=26,
+    )
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend(frameon=False, loc="upper center", ncol=max(1, len(iter_models)), bbox_to_anchor=(0.5, 1.11))
+    fig.tight_layout()
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
 def generate_all_report_artifacts(
     sweeps_dir: Path | str,
     output_dir: Path | str,
@@ -356,6 +417,13 @@ def generate_all_report_artifacts(
         encoding="utf-8",
     )
     plot_scaling_curves(aggregated, out / "scaling_curves.png", train_iterations=train_iterations)
+    if any(m["is_iterative"] for m in aggregated.values()):
+        plot_overthinking_comparison(
+            aggregated,
+            out / "overthinking_comparison.png",
+            train_iterations=train_iterations,
+            target_budget=train_iterations * 2,
+        )
     for split_name in ("test_id", "test_ood_le"):
         if any(split_name in m["splits"] for m in aggregated.values()):
             plot_compute_frontier(aggregated, out / f"compute_frontier_{split_name}.png", split_name=split_name)
