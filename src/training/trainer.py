@@ -3,6 +3,10 @@
 Implements the training, checkpointing, threshold calibration and run-metadata
 logging contract specified in docs/EXPERIMENTS.md, docs/LOSS_AND_EVALUATION.md
 and issue #20.
+
+After every epoch the run directory holds `history.json` (one record per epoch)
+and `status.json` (current epoch, best epoch, elapsed time and estimated time
+left), so a run can be followed or resumed after a lost Colab session.
 """
 
 from __future__ import annotations
@@ -10,7 +14,7 @@ from __future__ import annotations
 import json
 import math
 import platform
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -26,8 +30,19 @@ from src.evaluation.metrics import evaluate_batch
 from src.models.baseline import build_model, count_parameters, estimate_conv_macs
 from src.revision import git_commit_sha
 from src.training.losses import build_loss, compute_free_pos_weight, compute_step_loss
+from src.training.progress import estimate_remaining_seconds
 
 DEFAULT_THRESHOLD_GRID: tuple[float, ...] = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+
+EpochCallback = Callable[[list[dict], int], None]
+"""Called after each epoch with the run history so far and the epoch budget `max_epochs`."""
+
+
+def _write_json(path: Path, payload) -> None:
+    """Write JSON through a temporary file so a reader never sees a half-written file."""
+    tmp_path = path.with_name(path.name + ".tmp")
+    tmp_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    tmp_path.replace(path)
 
 
 def prob_to_logit(prob: float) -> float:
@@ -166,14 +181,22 @@ def train_model(
     config: dict,
     output_dir: Path | str,
     run_id: str | None = None,
+    on_epoch_end: EpochCallback | None = None,
 ) -> dict:
-    """Train a maze model with validation checkpointing, resume and full run logging."""
+    """Train a maze model with validation checkpointing, resume and full run logging.
+
+    `on_epoch_end`, if given, is called after each epoch once `last.ckpt`, `history.json`
+    and `status.json` are written. It receives the history list (read only) and `max_epochs`.
+    """
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
 
     seed = int(config.get("seed", 42))
     compute_cfg = config.get("compute", {})
     model_cfg = config.get("model", {})
+    if run_id is None:
+        start_tag = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        run_id = f"{model_cfg.get('name', 'model')}-seed{seed}-{start_tag}"
     train_cfg = config.get("training", {})
     loss_cfg = config.get("loss", {})
     eval_cfg = config.get("evaluation", {})
@@ -228,8 +251,29 @@ def train_model(
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
 
+    def write_status(state: str, **extra) -> None:
+        best_record = next((r for r in history if r["epoch"] == best_epoch), None)
+        _write_json(
+            output_path / "status.json",
+            {
+                "run_id": run_id,
+                "state": state,
+                "epoch": history[-1]["epoch"] if history else 0,
+                "max_epochs": max_epochs,
+                "optimizer_steps": optimizer_steps,
+                "elapsed_seconds": history[-1]["elapsed_seconds"] if history else 0.0,
+                "eta_seconds": estimate_remaining_seconds(history, max_epochs),
+                "best_epoch": best_epoch,
+                "best_val_strict_solve_rate": best_record["val_strict_solve_rate"] if best_record else None,
+                "device": str(device),
+                "updated_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+                **extra,
+            },
+        )
+
     t0 = perf_counter()
     for epoch in range(start_epoch, max_epochs + 1):
+        epoch_t0 = perf_counter()
         # Deterministic per-epoch shuffle RNG (seed + epoch) per issue #20.
         epoch_gen = torch.Generator().manual_seed(seed + epoch)
         train_loader = DataLoader(
@@ -265,18 +309,6 @@ def train_model(
         val_summary = evaluate_predictions(x_val, y_val, logits_val, prob_threshold=fixed_tau)
         val_summary["val_loss"] = float(val_loss) if val_loss is not None else float("nan")
 
-        epoch_record = {
-            "epoch": epoch,
-            "optimizer_steps": optimizer_steps,
-            "train_loss": train_loss,
-            "val_loss": val_summary["val_loss"],
-            "val_strict_solve_rate": val_summary["strict_solve_rate"],
-            "val_optimal_solve_rate": val_summary["optimal_solve_rate"],
-            "val_mean_iou": val_summary["mean_iou"],
-            "val_wall_violation_rate": val_summary["wall_violation_rate"],
-        }
-        history.append(epoch_record)
-
         if is_better_checkpoint(val_summary, best_val_summary):
             best_val_summary = val_summary
             best_epoch = epoch
@@ -294,6 +326,21 @@ def train_model(
 
         _sync(device)
         elapsed_total = elapsed_prior + (perf_counter() - t0)
+        epoch_record = {
+            "epoch": epoch,
+            "optimizer_steps": optimizer_steps,
+            "train_loss": train_loss,
+            "val_loss": val_summary["val_loss"],
+            "val_strict_solve_rate": val_summary["strict_solve_rate"],
+            "val_optimal_solve_rate": val_summary["optimal_solve_rate"],
+            "val_mean_iou": val_summary["mean_iou"],
+            "val_wall_violation_rate": val_summary["wall_violation_rate"],
+            "best_epoch": best_epoch,
+            # Wall-clock seconds for this epoch (training, validation and best.pt) and for the run.
+            "epoch_seconds": round(perf_counter() - epoch_t0, 3),
+            "elapsed_seconds": round(elapsed_total, 3),
+        }
+        history.append(epoch_record)
         torch.save(
             {
                 "epoch": epoch,
@@ -309,9 +356,14 @@ def train_model(
             },
             last_ckpt_path,
         )
+        _write_json(output_path / "history.json", history)
+        write_status("training")
+        if on_epoch_end is not None:
+            on_epoch_end(history, max_epochs)
 
     _sync(device)
     total_training_seconds = round(elapsed_prior + (perf_counter() - t0), 3)
+    write_status("evaluating")
     peak_gpu_mb = (
         round(torch.cuda.max_memory_allocated(device) / (1024 ** 2), 2)
         if device.type == "cuda"
@@ -343,9 +395,8 @@ def train_model(
     estimated_macs = estimate_conv_macs(model, input_shape=input_shape, steps=train_steps)
 
     dataset_id = getattr(train_dataset, "dataset_id", None)
-    now_tag = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     metadata = {
-        "run_id": run_id or f"{model_cfg.get('name', 'model')}-seed{seed}-{now_tag}",
+        "run_id": run_id,
         "timestamp_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         "git_commit": git_commit_sha(),
         "dataset_id": dataset_id,
@@ -393,8 +444,14 @@ def train_model(
         best_ckpt["git_commit"] = metadata["git_commit"]
         torch.save(best_ckpt, best_ckpt_path)
 
-    (output_path / "history.json").write_text(json.dumps(history, indent=2) + "\n", encoding="utf-8")
-    (output_path / "run_metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    _write_json(output_path / "history.json", history)
+    _write_json(output_path / "run_metadata.json", metadata)
+    write_status(
+        "finished",
+        selected_threshold=selected_tau,
+        val_strict_solve_rate_at_selected=val_at_selected["strict_solve_rate"],
+        val_mean_iou_at_selected=val_at_selected["mean_iou"],
+    )
     return metadata
 
 
@@ -413,8 +470,12 @@ def run_training_from_config(
     val_per_cell_limit: int | None = None,
     no_resume: bool = False,
     run_id: str | None = None,
+    on_epoch_end: EpochCallback | None = None,
 ) -> dict:
-    """Load a YAML config, apply optional overrides, build model/data and train."""
+    """Load a YAML config, apply optional overrides, build model/data and train.
+
+    `on_epoch_end` is passed to `train_model`, for example `LiveProgress()` from a notebook.
+    """
     config = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
     if seed is not None:
         config["seed"] = int(seed)
@@ -451,4 +512,5 @@ def run_training_from_config(
         config=config,
         output_dir=output_dir,
         run_id=run_id,
+        on_epoch_end=on_epoch_end,
     )
