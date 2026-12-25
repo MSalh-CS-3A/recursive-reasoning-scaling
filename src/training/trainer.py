@@ -7,13 +7,21 @@ and issue #20.
 After every epoch the run directory holds `history.json` (one record per epoch)
 and `status.json` (current epoch, best epoch, elapsed time and estimated time
 left), so a run can be followed or resumed after a lost Colab session.
+
+Each run records the hashes that issue #20 uses to check paired runs: the initial
+weights, the ordered train and validation sample IDs and the batch order of every
+epoch. Resuming from `last.ckpt` is refused when the commit, the dataset or a
+training setting other than `max_epochs` has changed.
 """
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import math
 import platform
+import random
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,11 +73,97 @@ def resolve_device(requested: str = "auto") -> torch.device:
 
 
 def seed_model_init(seed: int) -> None:
-    """Seed PyTorch and NumPy RNGs for model initialization."""
+    """Seed Python, NumPy and PyTorch RNGs for model initialization."""
+    random.seed(seed)
     torch.manual_seed(seed)
     np.random.seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def state_dict_sha256(model: nn.Module) -> str:
+    """SHA-256 of a model's parameters and buffers: names, dtypes, shapes and exact values.
+
+    Two models built from the same seed and architecture, such as M1 and M2, give the same hash.
+    """
+    digest = hashlib.sha256()
+    for name, tensor in sorted(model.state_dict().items()):
+        values = tensor.detach().cpu().contiguous()
+        digest.update(f"{name}|{values.dtype}|{tuple(values.shape)}\n".encode("utf-8"))
+        digest.update(values.reshape(-1).view(torch.uint8).numpy().tobytes())
+    return digest.hexdigest()
+
+
+def sample_ids(dataset) -> list[str]:
+    """Sample IDs in dataset order: the manifest `id` of a MazeDataset, else the position."""
+    rows = getattr(dataset, "rows", None)
+    if rows is not None and len(rows) == len(dataset) and all("id" in row for row in rows):
+        return [str(row["id"]) for row in rows]
+    return [str(index) for index in range(len(dataset))]
+
+
+def ids_sha256(ids: Sequence[str]) -> str:
+    """SHA-256 of an ordered list of sample IDs (one ID per line)."""
+    return hashlib.sha256("\n".join(ids).encode("utf-8")).hexdigest()
+
+
+def epoch_permutation(num_samples: int, seed: int, epoch: int) -> list[int]:
+    """Training order of one epoch: a permutation drawn from a CPU generator seeded with seed + epoch.
+
+    The permutation is drawn explicitly rather than by `DataLoader(shuffle=True)`, whose order also
+    depends on how the loader consumes its generator. The same seed and epoch therefore give the
+    same order for every model and PyTorch version.
+    """
+    generator = torch.Generator().manual_seed(int(seed) + int(epoch))
+    return torch.randperm(int(num_samples), generator=generator).tolist()
+
+
+# Settings allowed to differ when a run resumes from `last.ckpt`: where it runs and how long.
+_RESUME_FREE_KEYS = frozenset({"compute", "data.dataset_root", "training.max_epochs"})
+
+
+def _flatten(config: dict, prefix: str = "") -> dict[str, object]:
+    flat: dict[str, object] = {}
+    for key, value in config.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict):
+            flat.update(_flatten(value, f"{name}."))
+        else:
+            flat[name] = value
+    return flat
+
+
+def _resume_settings(config: dict) -> dict[str, object]:
+    return {
+        key: value
+        for key, value in _flatten(copy.deepcopy(config)).items()
+        if not any(key == free or key.startswith(f"{free}.") for free in _RESUME_FREE_KEYS)
+    }
+
+
+def check_resume_compatible(ckpt: dict, identity: dict, checkpoint_path: Path | str) -> None:
+    """Raise ValueError if `last.ckpt` belongs to a run with another commit, dataset or settings.
+
+    `identity` holds the current `git_commit`, `dataset_id`, `train_ids_sha256`, `val_ids_sha256`
+    and `config`. Values missing on either side (older checkpoints, unknown commit) are skipped.
+    The device, the dataset location and `max_epochs` may change.
+    """
+    problems = []
+    for key in ("git_commit", "dataset_id", "train_ids_sha256", "val_ids_sha256"):
+        saved, current = ckpt.get(key), identity.get(key)
+        if saved is not None and current is not None and saved != current:
+            problems.append(f"{key} {saved} -> {current}")
+    if "config" in ckpt:
+        saved_cfg = _resume_settings(ckpt["config"])
+        current_cfg = _resume_settings(identity["config"])
+        for key in sorted(saved_cfg.keys() | current_cfg.keys()):
+            if saved_cfg.get(key) != current_cfg.get(key):
+                problems.append(f"{key} {saved_cfg.get(key)!r} -> {current_cfg.get(key)!r}")
+    if problems:
+        raise ValueError(
+            f"Cannot resume {checkpoint_path}: the run was started with different settings "
+            f"({'; '.join(problems)}). Start a new attempt in a new run directory instead."
+        )
 
 
 def _sync(device: torch.device) -> None:
@@ -221,6 +315,19 @@ def train_model(
     class_balance = compute_free_pos_weight(train_dataset)
     loss_fn = build_loss(loss_cfg, pos_weight=float(class_balance["pos_weight"]))
 
+    # Identity of the run (issue #20): initial weights, ordered sample IDs, commit and dataset.
+    init_state_sha256: str | None = state_dict_sha256(model)
+    train_ids = sample_ids(train_dataset)
+    git_commit = git_commit_sha()
+    dataset_id = getattr(train_dataset, "dataset_id", None)
+    identity = {
+        "git_commit": git_commit,
+        "dataset_id": dataset_id,
+        "train_ids_sha256": ids_sha256(train_ids),
+        "val_ids_sha256": ids_sha256(sample_ids(val_dataset)),
+        "config": config,
+    }
+
     model = model.to(device)
     optimizer_name = str(train_cfg.get("optimizer", "adamw")).lower()
     if optimizer_name != "adamw":
@@ -239,6 +346,9 @@ def train_model(
 
     if checkpoint_resume and last_ckpt_path.exists():
         ckpt = torch.load(last_ckpt_path, map_location=device, weights_only=False)
+        check_resume_compatible(ckpt, identity, last_ckpt_path)
+        # The initial weights are those of the first session; older checkpoints did not store them.
+        init_state_sha256 = ckpt.get("init_state_sha256")
         model.load_state_dict(ckpt["model_state_dict"])
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])
         start_epoch = int(ckpt["epoch"]) + 1
@@ -274,14 +384,10 @@ def train_model(
     t0 = perf_counter()
     for epoch in range(start_epoch, max_epochs + 1):
         epoch_t0 = perf_counter()
-        # Deterministic per-epoch shuffle RNG (seed + epoch) per issue #20.
-        epoch_gen = torch.Generator().manual_seed(seed + epoch)
-        train_loader = DataLoader(
-            train_dataset,
-            batch_size=batch_size,
-            shuffle=True,
-            generator=epoch_gen,
-        )
+        # Deterministic per-epoch order (seed + epoch) per issue #20, logged as a hash of the ordered IDs.
+        order = epoch_permutation(len(train_dataset), seed, epoch)
+        order_sha256 = ids_sha256([train_ids[index] for index in order])
+        train_loader = DataLoader(train_dataset, batch_size=batch_size, sampler=order)
 
         model.train()
         epoch_losses = []
@@ -339,6 +445,7 @@ def train_model(
             # Wall-clock seconds for this epoch (training, validation and best.pt) and for the run.
             "epoch_seconds": round(perf_counter() - epoch_t0, 3),
             "elapsed_seconds": round(elapsed_total, 3),
+            "order_sha256": order_sha256,
         }
         history.append(epoch_record)
         torch.save(
@@ -351,8 +458,9 @@ def train_model(
                 "best_epoch": best_epoch,
                 "history": history,
                 "elapsed_seconds": elapsed_total,
-                "config": config,
                 "class_balance": class_balance,
+                "init_state_sha256": init_state_sha256,
+                **identity,
             },
             last_ckpt_path,
         )
@@ -394,15 +502,23 @@ def train_model(
     params = count_parameters(model)
     estimated_macs = estimate_conv_macs(model, input_shape=input_shape, steps=train_steps)
 
-    dataset_id = getattr(train_dataset, "dataset_id", None)
+    epoch_orders = [record.get("order_sha256") for record in history]
     metadata = {
         "run_id": run_id,
         "timestamp_utc": datetime.now(UTC).isoformat(timespec="seconds"),
-        "git_commit": git_commit_sha(),
+        "git_commit": git_commit,
         "dataset_id": dataset_id,
         "train_samples": len(train_dataset),
         "val_samples": len(val_dataset),
         "seed": seed,
+        # Paired runs (same phase and seed) must agree on these hashes; see issue #20.
+        "hashes": {
+            "init_state_sha256": init_state_sha256,
+            "train_ids_sha256": identity["train_ids_sha256"],
+            "val_ids_sha256": identity["val_ids_sha256"],
+            # Hash of the per-epoch `order_sha256` values in history.json, in epoch order.
+            "epoch_orders_sha256": ids_sha256(epoch_orders) if all(epoch_orders) and epoch_orders else None,
+        },
         "device": str(device),
         "gpu_name": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
         "versions": {

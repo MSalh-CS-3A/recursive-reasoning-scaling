@@ -261,18 +261,29 @@ def format_run_summary(metadata: dict) -> str:
             f"{selected['strict_solve_rate']:.3f} / {selected['mean_iou']:.3f}",
         ),
         ("Train @ 0.5 (best checkpoint): strict / IoU", f"{train['strict_solve_rate']:.3f} / {train['mean_iou']:.3f}"),
+        ("Init / batch-order hashes", format_hashes(metadata)),
     ]
     return "\n".join(["| Item | Value |", "|---|---|", *(f"| {name} | {value} |" for name, value in rows)])
+
+
+def format_hashes(metadata: dict) -> str:
+    """Short initial-weights and batch-order hashes of a run, or "not recorded" for older runs."""
+    hashes = metadata.get("hashes") or {}
+    init, orders = hashes.get("init_state_sha256"), hashes.get("epoch_orders_sha256")
+    if init is None and orders is None:
+        return "not recorded"
+    return f"init `{str(init)[:12]}` / order `{str(orders)[:12]}`"
 
 
 def format_register_row(metadata: dict, runner: str, artifact: str) -> str:
     """Row for the run register of issue #20.
 
-    Init and order hashes are not computed by the trainer yet and are reported as missing.
+    Paired runs of one phase and seed should show the same init hash (M1 and M2) and the same
+    order hash (all four models trained for the same number of epochs).
     """
     stats = metadata["training_stats"]
     commit = str(metadata.get("git_commit"))[:7]
     return (
         f"| {metadata['run_id']} | {runner} | ready for review | `{commit}` / `{config_hash(metadata['config'])}` "
-        f"| not recorded | {stats['optimizer_steps']} | {stats['best_epoch']} | {artifact} |"
+        f"| {format_hashes(metadata)} | {stats['optimizer_steps']} | {stats['best_epoch']} | {artifact} |"
     )
