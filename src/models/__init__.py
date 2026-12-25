@@ -12,10 +12,12 @@ from src.models.interface import (
     check_model_contract,
     select_iterations,
 )
+from src.models.recurrent import RecurrentMazeCNN
 
 __all__ = [
     "FeedforwardMazeCNN",
     "ModelContractError",
+    "RecurrentMazeCNN",
     "ResidualConvBlock",
     "build_model",
     "check_model_contract",
