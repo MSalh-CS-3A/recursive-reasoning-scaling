@@ -12,9 +12,11 @@ from src.training.trainer import (
     DEFAULT_THRESHOLD_GRID,
     calibrate_threshold,
     evaluate_predictions,
+    is_better_checkpoint,
     predict_loader,
     prob_to_logit,
     resolve_device,
+    run_training_from_config,
     seed_model_init,
     train_model,
 )
@@ -29,9 +31,11 @@ __all__ = [
     "compute_free_pos_weight",
     "compute_step_loss",
     "evaluate_predictions",
+    "is_better_checkpoint",
     "predict_loader",
     "prob_to_logit",
     "resolve_device",
+    "run_training_from_config",
     "seed_model_init",
     "train_model",
 ]

@@ -1,7 +1,8 @@
-"""Shared training harness for M0/M1/M2 maze models (issue #4).
+"""Shared training harness for M0/M1/M2 maze models (issues #4, #20).
 
 Implements the training, checkpointing, threshold calibration and run-metadata
-logging contract specified in docs/EXPERIMENTS.md and docs/LOSS_AND_EVALUATION.md.
+logging contract specified in docs/EXPERIMENTS.md, docs/LOSS_AND_EVALUATION.md
+and issue #20.
 """
 
 from __future__ import annotations
@@ -9,21 +10,22 @@ from __future__ import annotations
 import json
 import math
 import platform
-import subprocess
-from datetime import datetime, timezone
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
-from typing import Sequence
 
 import numpy as np
 import torch
+import yaml
 from torch import nn
 from torch.utils.data import DataLoader
 
-from src.evaluation.metrics import evaluate_batch, summarize_records
-from src.models.baseline import count_parameters, estimate_conv_macs
+from src.data.dataset import MazeDataset
+from src.evaluation.metrics import evaluate_batch
+from src.models.baseline import build_model, count_parameters, estimate_conv_macs
+from src.revision import git_commit_sha
 from src.training.losses import build_loss, compute_free_pos_weight, compute_step_loss
-
 
 DEFAULT_THRESHOLD_GRID: tuple[float, ...] = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
 
@@ -55,14 +57,6 @@ def seed_model_init(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def _git_commit_sha() -> str | None:
-    root = Path(__file__).resolve().parents[2]
-    try:
-        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
 def _sync(device: torch.device) -> None:
     if device.type == "cuda":
         torch.cuda.synchronize(device)
@@ -82,6 +76,8 @@ def predict_loader(
     loader: DataLoader,
     device: torch.device,
     loss_fn: nn.Module | None = None,
+    steps: int | None = None,
+    supervision: str = "final",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, float | None]:
     """Run inference over a DataLoader and return stacked (x, y, final_logits, mean_loss)."""
     model.eval()
@@ -89,12 +85,14 @@ def predict_loader(
     losses = []
     for batch in loader:
         x, y = batch[0].to(device), batch[1].to(device)
-        outputs = model(x)
+        seq = model(x, steps=steps, return_all=True)
+        final_logits = _extract_final_logits(seq)
         if loss_fn is not None:
-            losses.append(float(compute_step_loss(loss_fn, outputs, x, y).item()))
+            target_logits = seq if supervision == "mean" else final_logits
+            losses.append(float(compute_step_loss(loss_fn, target_logits, x, y).item()))
         xs.append(x.cpu())
         ys.append(y.cpu())
-        logits_list.append(_extract_final_logits(outputs).cpu())
+        logits_list.append(final_logits.cpu())
 
     mean_loss = float(np.mean(losses)) if losses else None
     return torch.cat(xs, dim=0), torch.cat(ys, dim=0), torch.cat(logits_list, dim=0), mean_loss
@@ -123,7 +121,7 @@ def calibrate_threshold(
     logits_val: torch.Tensor,
     grid: Sequence[float] = DEFAULT_THRESHOLD_GRID,
 ) -> tuple[float, dict, list[dict]]:
-    """Select tau on validation per docs/LOSS_AND_EVALUATION.md §3.
+    """Select tau on validation per docs/LOSS_AND_EVALUATION.md section 3.
 
     Maximize strict_solve_rate, break ties with mean_iou, then proximity to 0.5,
     then smaller tau if an exact tie persists.
@@ -146,18 +144,17 @@ def calibrate_threshold(
     return float(best["probability_threshold"]), best, candidates
 
 
-def _is_better_checkpoint(candidate: dict, best: dict | None) -> bool:
+def is_better_checkpoint(candidate: dict, best: dict | None) -> bool:
+    """Select checkpoint maximizing strict_solve_rate, then mean_iou, then earliest epoch."""
     if best is None:
         return True
     cand_key = (
         round(float(candidate["strict_solve_rate"]), 12),
         round(float(candidate["mean_iou"]), 12),
-        -float(candidate["val_loss"]),
     )
     best_key = (
         round(float(best["strict_solve_rate"]), 12),
         round(float(best["mean_iou"]), 12),
-        -float(best["val_loss"]),
     )
     return cand_key > best_key
 
@@ -176,6 +173,7 @@ def train_model(
 
     seed = int(config.get("seed", 42))
     compute_cfg = config.get("compute", {})
+    model_cfg = config.get("model", {})
     train_cfg = config.get("training", {})
     loss_cfg = config.get("loss", {})
     eval_cfg = config.get("evaluation", {})
@@ -186,16 +184,13 @@ def train_model(
     max_epochs = int(train_cfg.get("max_epochs", 50))
     lr = float(train_cfg.get("learning_rate", 1e-3))
     weight_decay = float(train_cfg.get("weight_decay", 1e-2))
+    supervision = str(train_cfg.get("supervision", "final")).lower()
+    if supervision not in {"final", "mean"}:
+        raise ValueError(f"Unsupported supervision mode: {supervision}")
+    train_steps = model_cfg.get("train_iterations")
+    train_steps = None if train_steps is None else int(train_steps)
     fixed_tau = float(eval_cfg.get("probability_threshold", 0.5))
 
-    # Separate RNG for minibatch ordering per docs/DATASET_PROTOCOL_V2.md §5.
-    loader_generator = torch.Generator().manual_seed(seed + 1000)
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=batch_size,
-        shuffle=True,
-        generator=loader_generator,
-    )
     train_eval_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=False)
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
 
@@ -209,7 +204,7 @@ def train_model(
         raise ValueError(f"Unsupported optimizer: {optimizer_name}")
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
 
-    last_ckpt_path = output_path / "last.pt"
+    last_ckpt_path = output_path / "last.ckpt"
     best_ckpt_path = output_path / "best.pt"
 
     start_epoch = 1
@@ -235,13 +230,23 @@ def train_model(
 
     t0 = perf_counter()
     for epoch in range(start_epoch, max_epochs + 1):
+        # Deterministic per-epoch shuffle RNG (seed + epoch) per issue #20.
+        epoch_gen = torch.Generator().manual_seed(seed + epoch)
+        train_loader = DataLoader(
+            train_dataset,
+            batch_size=batch_size,
+            shuffle=True,
+            generator=epoch_gen,
+        )
+
         model.train()
         epoch_losses = []
         for batch in train_loader:
             x, y = batch[0].to(device), batch[1].to(device)
             optimizer.zero_grad(set_to_none=True)
-            outputs = model(x)
-            loss = compute_step_loss(loss_fn, outputs, x, y)
+            seq = model(x, steps=train_steps, return_all=True)
+            target_logits = seq if supervision == "mean" else seq[:, -1]
+            loss = compute_step_loss(loss_fn, target_logits, x, y)
             loss.backward()
             optimizer.step()
             optimizer_steps += 1
@@ -249,7 +254,14 @@ def train_model(
 
         train_loss = float(np.mean(epoch_losses))
 
-        x_val, y_val, logits_val, val_loss = predict_loader(model, val_loader, device, loss_fn=loss_fn)
+        x_val, y_val, logits_val, val_loss = predict_loader(
+            model,
+            val_loader,
+            device,
+            loss_fn=loss_fn,
+            steps=train_steps,
+            supervision=supervision,
+        )
         val_summary = evaluate_predictions(x_val, y_val, logits_val, prob_threshold=fixed_tau)
         val_summary["val_loss"] = float(val_loss) if val_loss is not None else float("nan")
 
@@ -265,7 +277,7 @@ def train_model(
         }
         history.append(epoch_record)
 
-        if _is_better_checkpoint(val_summary, best_val_summary):
+        if is_better_checkpoint(val_summary, best_val_summary):
             best_val_summary = val_summary
             best_epoch = epoch
             torch.save(
@@ -311,12 +323,16 @@ def train_model(
         best_ckpt = torch.load(best_ckpt_path, map_location=device, weights_only=False)
         model.load_state_dict(best_ckpt["model_state_dict"])
 
-    x_val, y_val, logits_val, best_val_loss = predict_loader(model, val_loader, device, loss_fn=loss_fn)
+    x_val, y_val, logits_val, best_val_loss = predict_loader(
+        model, val_loader, device, loss_fn=loss_fn, steps=train_steps, supervision=supervision
+    )
     val_at_fixed = evaluate_predictions(x_val, y_val, logits_val, prob_threshold=fixed_tau)
     val_at_fixed["val_loss"] = best_val_loss
     selected_tau, val_at_selected, threshold_sweep = calibrate_threshold(x_val, y_val, logits_val)
 
-    x_tr, y_tr, logits_tr, train_eval_loss = predict_loader(model, train_eval_loader, device, loss_fn=loss_fn)
+    x_tr, y_tr, logits_tr, train_eval_loss = predict_loader(
+        model, train_eval_loader, device, loss_fn=loss_fn, steps=train_steps, supervision=supervision
+    )
     train_at_fixed = evaluate_predictions(x_tr, y_tr, logits_tr, prob_threshold=fixed_tau)
     train_at_fixed["train_loss"] = train_eval_loss
     train_at_selected = evaluate_predictions(x_tr, y_tr, logits_tr, prob_threshold=selected_tau)
@@ -324,14 +340,14 @@ def train_model(
     sample_x = train_dataset[0][0]
     input_shape = (1, int(sample_x.shape[0]), int(sample_x.shape[1]), int(sample_x.shape[2]))
     params = count_parameters(model)
-    estimated_macs = estimate_conv_macs(model, input_shape=input_shape)
+    estimated_macs = estimate_conv_macs(model, input_shape=input_shape, steps=train_steps)
 
     dataset_id = getattr(train_dataset, "dataset_id", None)
-    now_tag = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    now_tag = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     metadata = {
-        "run_id": run_id or f"{config.get('model', {}).get('name', 'model')}-seed{seed}-{now_tag}",
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "git_commit": _git_commit_sha(),
+        "run_id": run_id or f"{model_cfg.get('name', 'model')}-seed{seed}-{now_tag}",
+        "timestamp_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+        "git_commit": git_commit_sha(),
         "dataset_id": dataset_id,
         "train_samples": len(train_dataset),
         "val_samples": len(val_dataset),
@@ -349,6 +365,8 @@ def train_model(
             "params": params,
             "estimated_conv_macs_per_sample": estimated_macs,
             "mac_input_shape": list(input_shape),
+            "train_iterations": train_steps,
+            "supervision": supervision,
         },
         "training_stats": {
             "epochs_completed": len(history),
@@ -368,13 +386,69 @@ def train_model(
         },
     }
 
-    # Update best checkpoint with calibrated threshold for downstream test evaluation.
     if best_ckpt_path.exists():
         best_ckpt = torch.load(best_ckpt_path, map_location="cpu", weights_only=False)
         best_ckpt["selected_threshold"] = selected_tau
         best_ckpt["dataset_id"] = dataset_id
+        best_ckpt["git_commit"] = metadata["git_commit"]
         torch.save(best_ckpt, best_ckpt_path)
 
     (output_path / "history.json").write_text(json.dumps(history, indent=2) + "\n", encoding="utf-8")
     (output_path / "run_metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     return metadata
+
+
+def run_training_from_config(
+    config_path: Path | str,
+    output_dir: Path | str,
+    *,
+    seed: int | None = None,
+    device: str | None = None,
+    max_epochs: int | None = None,
+    num_blocks: int | None = None,
+    loss_name: str | None = None,
+    supervision: str | None = None,
+    dataset_root: Path | str | None = None,
+    train_per_cell_limit: int | None = None,
+    val_per_cell_limit: int | None = None,
+    no_resume: bool = False,
+    run_id: str | None = None,
+) -> dict:
+    """Load a YAML config, apply optional overrides, build model/data and train."""
+    config = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+    if seed is not None:
+        config["seed"] = int(seed)
+    if device is not None:
+        config.setdefault("compute", {})["device"] = device
+    if max_epochs is not None:
+        config.setdefault("training", {})["max_epochs"] = int(max_epochs)
+    if num_blocks is not None:
+        config.setdefault("model", {})["num_blocks"] = int(num_blocks)
+    if loss_name is not None:
+        config.setdefault("loss", {})["name"] = loss_name
+    if supervision is not None:
+        config.setdefault("training", {})["supervision"] = supervision
+    if dataset_root is not None:
+        config.setdefault("data", {})["dataset_root"] = str(dataset_root)
+    if train_per_cell_limit is not None:
+        config.setdefault("data", {})["train_per_cell_limit"] = int(train_per_cell_limit)
+    if val_per_cell_limit is not None:
+        config.setdefault("data", {})["validation_per_cell_limit"] = int(val_per_cell_limit)
+    if no_resume:
+        config.setdefault("compute", {})["checkpoint_resume"] = False
+
+    data_cfg = config["data"]
+    root = Path(data_cfg["dataset_root"])
+    train_ds = MazeDataset(root, split="train", per_cell_limit=data_cfg.get("train_per_cell_limit"))
+    val_ds = MazeDataset(root, split="validation", per_cell_limit=data_cfg.get("validation_per_cell_limit"))
+
+    seed_model_init(int(config.get("seed", 42)))
+    model = build_model(config["model"])
+    return train_model(
+        model=model,
+        train_dataset=train_ds,
+        val_dataset=val_ds,
+        config=config,
+        output_dir=output_dir,
+        run_id=run_id,
+    )
