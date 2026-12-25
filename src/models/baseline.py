@@ -82,11 +82,20 @@ class FeedforwardMazeCNN(nn.Module):
         )
         self.head = nn.Conv2d(hidden_channels, 1, kernel_size=1)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        steps: int | None = None,
+        return_all: bool = False,
+    ) -> torch.Tensor:
+        del steps  # Non-iterating feedforward baseline ignores the iteration budget (docs/MODEL_INTERFACE.md).
         h = torch.relu(self.stem(x))
         for block in self.blocks:
             h = block(h, x)
-        return self.head(h)
+        logits = self.head(h)
+        if return_all:
+            return logits.unsqueeze(1)
+        return logits
 
 
 def count_parameters(model: nn.Module) -> int:

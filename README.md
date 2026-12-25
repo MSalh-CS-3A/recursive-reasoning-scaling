@@ -6,6 +6,23 @@ CentraleSupélec — Deep Learning, 2026–2027. Research project by Mohamed Sal
 
 This is a controlled small-scale experimental study inspired by recurrent algorithm learning, HRM and TRM, not a claim of a novel architecture or a full reproduction of those papers.
 
+## Run locally
+
+Start at the repository root with Python 3.13 and a virtual environment.
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m ruff check .
+OMP_NUM_THREADS=1 python -m pytest -q
+python -m scripts.benchmark_env --device cpu --warmup 1 --repeats 2
+```
+
+For a small synthetic timing run, open [the CPU notebook](notebooks/cpu_smoke.ipynb) in Jupyter or VS Code and run all cells. Its first cell finds the repository root. Keep models, training and evaluation in `src/`. Each notebook imports those functions, supplies configuration and displays results.
+
+- [Model inputs, logits and iteration indexing](docs/MODEL_INTERFACE.md)
+- [Coding rules, tests and continuous delivery](CONTRIBUTING.md)
+- [Notebook workflow](notebooks/README.md)
+
 ## Start here
 - [AGENTS.md](AGENTS.md): instructions for Codex and other coding agents.
 - [Project context](docs/PROJECT_CONTEXT.md): declared scope, constraints and design decisions.

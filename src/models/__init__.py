@@ -1,4 +1,4 @@
-"""Neural network models for iterative maze solving."""
+"""Model interface and neural network architectures for maze path prediction."""
 
 from src.models.baseline import (
     FeedforwardMazeCNN,
@@ -7,11 +7,15 @@ from src.models.baseline import (
     count_parameters,
     estimate_conv_macs,
 )
+from src.models.interface import ModelContractError, check_model_contract, select_iterations
 
 __all__ = [
     "FeedforwardMazeCNN",
+    "ModelContractError",
     "ResidualConvBlock",
     "build_model",
+    "check_model_contract",
     "count_parameters",
     "estimate_conv_macs",
+    "select_iterations",
 ]
