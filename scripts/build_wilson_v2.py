@@ -2,9 +2,7 @@
 
 import argparse
 import hashlib
-import json
 import platform
-import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,6 +19,7 @@ from scripts.study_maze_difficulty import derived_seed, sha256, write_csv, write
 from src.data.difficulty import symmetric_difficulty
 from src.data.identity import dataset_identity, manifest_digest, read_manifest, split_content_digest
 from src.data.maze import features, generate_maze, path_mask, sample_endpoints, solve_bfs, validate_perfect_maze
+from src.revision import git_commit_sha
 
 
 def cell_for(config: dict, length: int, emin: int) -> str:
@@ -98,8 +97,8 @@ def matched_contrasts(manifests: dict, config: dict) -> list[dict]:
     for band in BANDS:
         match(f"vary_E_at_{band}_L", {e: [r for r in fixed_tests if r["l_band"] == band and r["e_band"] == e]
                                      for e in BANDS}, ("L",))
-        match(f"vary_L_at_{band}_E", {l: [r for r in fixed_tests if r["e_band"] == band and r["l_band"] == l]
-                                     for l in BANDS}, ("E_min",))
+        match(f"vary_L_at_{band}_E", {length_band: [r for r in fixed_tests if r["e_band"] == band and r["l_band"] == length_band]
+                                     for length_band in BANDS}, ("E_min",))
     groups = {str(config["raster_size"]): fixed_tests}
     groups.update({str(size): manifests[split] for split, (size, _) in size_splits(config).items()})
     if len(groups) > 1:
@@ -185,6 +184,7 @@ def split_summary(rows, x, y):
 
 
 def build_dataset_v2(config: dict, calibration_dir: Path, destination: Path) -> dict:
+    revision = git_commit_sha(required=True)  # fail before generating data without provenance
     checked_config(config)
     if config["difficulty_metric"] != "E_min" or any(size <= config["raster_size"] or size % 2 == 0 or n < 1
                                                        for size, n in size_splits(config).values()):
@@ -225,7 +225,7 @@ def build_dataset_v2(config: dict, calibration_dir: Path, destination: Path) -> 
                     "generation_diagnostics": diagnostics, "accepted": sum(r["n"] for r in summaries.values()),
                     "total_seconds": round(perf_counter() - started, 3), "python": platform.python_version(),
                     "numpy": np.__version__, "device": "CPU",
-                    "git_base": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
+                    "git_base": revision,
                     "source_sha256": {str(p.relative_to(root)): sha256(p) for p in sources}}
         write_json(staging / "dataset.json", metadata)
         if destination.exists():

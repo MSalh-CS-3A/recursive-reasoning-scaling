@@ -9,7 +9,13 @@ import torch
 from torch.utils.data import TensorDataset
 
 from src.data.maze import generate_maze, path_mask, sample_endpoints, solve_bfs
-from src.models import FeedforwardMazeCNN, build_model, count_parameters, estimate_conv_macs
+from src.models import (
+    FeedforwardMazeCNN,
+    build_model,
+    check_model_contract,
+    count_parameters,
+    estimate_conv_macs,
+)
 from src.training import (
     PlainBCELoss,
     WeightedFreeWallBCELoss,
@@ -51,8 +57,12 @@ def test_m0_untied_weights_shapes_and_macs():
 
     # Fully convolutional: works on 15x15, 21x21 and 31x31 without padding.
     for size in (15, 21, 31):
-        out = m0_param(torch.zeros(2, 3, size, size))
+        sample_x = torch.zeros(2, 3, size, size)
+        out = m0_param(sample_x)
         assert out.shape == (2, 1, size, size)
+        assert check_model_contract(m0_param, sample_x, steps=4) is False
+
+    assert check_model_contract(m0_compute, torch.zeros(2, 3, 15, 15), steps=4) is False
 
     macs_1 = estimate_conv_macs(m0_param, (1, 3, 15, 15))
     macs_4 = estimate_conv_macs(m0_compute, (1, 3, 15, 15))
