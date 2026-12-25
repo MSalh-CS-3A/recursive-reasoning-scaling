@@ -1,7 +1,7 @@
-"""Train a maze-solving model from a YAML config (issue #4).
+"""Train a maze-solving model from a YAML config (issues #4, #6, #20).
 
 Example (32-sample CPU smoke test):
-    python -m scripts.train --config configs/cpu_smoke.yaml --output-dir outputs/runs/m0_smoke
+    python -m scripts.train --config configs/cpu_smoke.yaml --output-dir checkpoints/m0_smoke
 """
 
 from __future__ import annotations
@@ -9,11 +9,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import yaml
-
-from src.data.dataset import MazeDataset
-from src.models import build_model
-from src.training import seed_model_init, train_model
+from src.training import run_training_from_config
 
 
 def main() -> None:
@@ -31,44 +27,34 @@ def main() -> None:
         choices=("plain_bce", "weighted_free_wall_bce", "weighted_free_wall_dice_bce"),
         help="Override loss function name",
     )
+    parser.add_argument(
+        "--supervision",
+        type=str,
+        default=None,
+        choices=("final", "mean"),
+        help="Override supervision schedule (final for M0/M1, mean for M2)",
+    )
+    parser.add_argument("--dataset-root", type=Path, default=None, help="Override dataset_root")
+    parser.add_argument("--train-per-cell-limit", type=int, default=None, help="Override train_per_cell_limit")
+    parser.add_argument("--val-per-cell-limit", type=int, default=None, help="Override validation_per_cell_limit")
+    parser.add_argument("--run-id", type=str, default=None, help="Explicit run identifier")
     parser.add_argument("--no-resume", action="store_true", help="Disable checkpoint resume")
     args = parser.parse_args()
 
-    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
-    if args.seed is not None:
-        config["seed"] = args.seed
-    if args.device is not None:
-        config.setdefault("compute", {})["device"] = args.device
-    if args.max_epochs is not None:
-        config.setdefault("training", {})["max_epochs"] = args.max_epochs
-    if args.num_blocks is not None:
-        config.setdefault("model", {})["num_blocks"] = args.num_blocks
-    if args.loss is not None:
-        config.setdefault("loss", {})["name"] = args.loss
-    if args.no_resume:
-        config.setdefault("compute", {})["checkpoint_resume"] = False
-
-    data_cfg = config["data"]
-    dataset_root = Path(data_cfg["dataset_root"])
-    train_ds = MazeDataset(
-        dataset_root,
-        split="train",
-        per_cell_limit=data_cfg.get("train_per_cell_limit"),
-    )
-    val_ds = MazeDataset(
-        dataset_root,
-        split="validation",
-        per_cell_limit=data_cfg.get("validation_per_cell_limit"),
-    )
-
-    seed_model_init(int(config.get("seed", 42)))
-    model = build_model(config["model"])
-    metadata = train_model(
-        model=model,
-        train_dataset=train_ds,
-        val_dataset=val_ds,
-        config=config,
+    metadata = run_training_from_config(
+        config_path=args.config,
         output_dir=args.output_dir,
+        seed=args.seed,
+        device=args.device,
+        max_epochs=args.max_epochs,
+        num_blocks=args.num_blocks,
+        loss_name=args.loss,
+        supervision=args.supervision,
+        dataset_root=args.dataset_root,
+        train_per_cell_limit=args.train_per_cell_limit,
+        val_per_cell_limit=args.val_per_cell_limit,
+        no_resume=args.no_resume,
+        run_id=args.run_id,
     )
 
     ev = metadata["evaluation"]

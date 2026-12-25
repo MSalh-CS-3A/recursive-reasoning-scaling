@@ -1,9 +1,14 @@
-"""Feedforward residual CNN baseline (M0) without weight tying (issue #4).
+"""Feedforward residual CNN baseline (M0) without weight tying (issues #4, #20).
 
-Uses the same per-block residual + input-reinjection structure as the planned
-recurrent model M1, but with independent (untied) parameters per block:
-- `num_blocks=1` gives an exact parameter-matched feedforward baseline to M1.
-- `num_blocks=T_train` (e.g. 8) gives an exact compute-matched feedforward baseline to M1.
+Architecture matches the shared design agreed in issue #20:
+- Linear 3x3 stem projection (3 -> C) to form h0 (no activation after stem).
+- Eight untied residual blocks: [H, X] -> concat(C+3) -> 3x3 conv -> ReLU -> 3x3 conv -> + H
+  (no activation after the residual addition, no pooling or normalization).
+- 1x1 linear readout head (C -> 1) producing raw logits per raster pixel.
+
+Two canonical M0 configurations match M1/M2 (C=64, 8 shared steps, 77,441 params, 136.22M MACs):
+- `m0_compute`: C=64, 8 untied blocks -> 606,529 params, 136,224,000 MACs (136.22M).
+- `m0_params`:  C=22, 8 untied blocks ->  75,439 params,  16,889,400 MACs ( 16.89M).
 """
 
 from __future__ import annotations
@@ -13,7 +18,7 @@ from torch import nn
 
 
 class ResidualConvBlock(nn.Module):
-    """Two-layer 3x3 convolutional residual block with optional input reinjection."""
+    """Residual 3x3 convolutional block with optional input reinjection."""
 
     def __init__(
         self,
@@ -36,7 +41,8 @@ class ResidualConvBlock(nn.Module):
         for idx in range(num_layers):
             c_in = first_in if idx == 0 else hidden_channels
             layers.append(nn.Conv2d(c_in, hidden_channels, kernel_size=kernel_size, padding=padding))
-            layers.append(nn.ReLU(inplace=True))
+            if idx < num_layers - 1:
+                layers.append(nn.ReLU(inplace=True))
         self.net = nn.Sequential(*layers)
 
     def forward(self, h: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
@@ -51,7 +57,7 @@ class FeedforwardMazeCNN(nn.Module):
         self,
         in_channels: int = 3,
         hidden_channels: int = 64,
-        num_blocks: int = 1,
+        num_blocks: int = 8,
         kernel_size: int = 3,
         block_layers: int = 2,
         reinject_input: bool = True,
@@ -89,7 +95,7 @@ class FeedforwardMazeCNN(nn.Module):
         return_all: bool = False,
     ) -> torch.Tensor:
         del steps  # Non-iterating feedforward baseline ignores the iteration budget (docs/MODEL_INTERFACE.md).
-        h = torch.relu(self.stem(x))
+        h = self.stem(x)
         for block in self.blocks:
             h = block(h, x)
         logits = self.head(h)
@@ -103,7 +109,11 @@ def count_parameters(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
 
 
-def estimate_conv_macs(model: nn.Module, input_shape: tuple[int, int, int, int] = (1, 3, 15, 15)) -> int:
+def estimate_conv_macs(
+    model: nn.Module,
+    input_shape: tuple[int, int, int, int] = (1, 3, 15, 15),
+    steps: int | None = None,
+) -> int:
     """Estimate Conv2d MACs for a single forward pass using forward hooks.
 
     Convention: 1 MAC = 1 multiply-accumulate per output element:
@@ -130,7 +140,10 @@ def estimate_conv_macs(model: nn.Module, input_shape: tuple[int, int, int, int] 
         model.eval()
         with torch.no_grad():
             dummy = torch.zeros(input_shape, device=device)
-            model(dummy)
+            if steps is None:
+                model(dummy)
+            else:
+                model(dummy, steps=steps)
     finally:
         for handle in handles:
             handle.remove()
@@ -142,13 +155,13 @@ def estimate_conv_macs(model: nn.Module, input_shape: tuple[int, int, int, int] 
 def build_model(model_cfg: dict) -> nn.Module:
     """Factory for project models from YAML config."""
     name = str(model_cfg.get("name", "cnn_baseline")).lower()
-    if name in {"cnn_baseline", "m0", "m0_param", "m0_compute"}:
-        default_blocks = int(model_cfg.get("train_iterations", 8)) if name == "m0_compute" else 1
-        num_blocks = int(model_cfg.get("num_blocks", default_blocks))
+    if name in {"cnn_baseline", "m0", "m0_param", "m0_params", "m0_compute"}:
+        default_channels = 22 if name in {"m0_param", "m0_params"} else 64
+        default_blocks = int(model_cfg.get("train_iterations", 8))
         return FeedforwardMazeCNN(
             in_channels=int(model_cfg.get("in_channels", 3)),
-            hidden_channels=int(model_cfg.get("hidden_channels", 64)),
-            num_blocks=num_blocks,
+            hidden_channels=int(model_cfg.get("hidden_channels", default_channels)),
+            num_blocks=int(model_cfg.get("num_blocks", default_blocks)),
             kernel_size=int(model_cfg.get("kernel_size", 3)),
             block_layers=int(model_cfg.get("recurrent_block_layers", 2)),
             reinject_input=bool(model_cfg.get("reinject_input", True)),

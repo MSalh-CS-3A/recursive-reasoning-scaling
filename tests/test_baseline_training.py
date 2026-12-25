@@ -1,4 +1,4 @@
-"""Unit tests for M0 baseline CNN, loss functions and training harness (issue #4)."""
+"""Unit tests for M0 baseline CNN, loss functions and training harness (issues #4, #20)."""
 
 import json
 import math
@@ -23,6 +23,7 @@ from src.training import (
     calibrate_threshold,
     compute_free_pos_weight,
     compute_step_loss,
+    is_better_checkpoint,
     seed_model_init,
     train_model,
 )
@@ -43,30 +44,32 @@ def _synthetic_maze_dataset(n: int = 8, size: int = 15, seed_offset: int = 0) ->
     return TensorDataset(torch.from_numpy(xs), torch.from_numpy(ys))
 
 
-def test_m0_untied_weights_shapes_and_macs():
-    m0_param = build_model({"name": "m0_param", "hidden_channels": 16, "train_iterations": 4})
-    m0_compute = build_model({"name": "m0_compute", "hidden_channels": 16, "train_iterations": 4})
-    assert isinstance(m0_param, FeedforwardMazeCNN)
-    assert m0_param.num_blocks == 1
-    assert m0_compute.num_blocks == 4
-    assert count_parameters(m0_compute) > count_parameters(m0_param)
+def test_m0_exact_issue20_params_macs_and_contract():
+    m0_params = build_model({"name": "m0_params"})
+    m0_compute = build_model({"name": "m0_compute"})
+    assert isinstance(m0_params, FeedforwardMazeCNN)
+    assert isinstance(m0_compute, FeedforwardMazeCNN)
+    assert m0_params.num_blocks == 8
+    assert m0_compute.num_blocks == 8
+    # Exact analytical counts specified in issue #20:
+    assert count_parameters(m0_params) == 75_439
+    assert count_parameters(m0_compute) == 606_529
+    assert estimate_conv_macs(m0_params, (1, 3, 15, 15)) == 16_889_400
+    assert estimate_conv_macs(m0_compute, (1, 3, 15, 15)) == 136_224_000
+
     # Untied weights: block 0 and block 1 must not share tensors.
-    p0 = list(m0_compute.blocks[0].parameters())[0]
-    p1 = list(m0_compute.blocks[1].parameters())[0]
+    p0 = next(iter(m0_compute.blocks[0].parameters()))
+    p1 = next(iter(m0_compute.blocks[1].parameters()))
     assert p0.data_ptr() != p1.data_ptr()
 
     # Fully convolutional: works on 15x15, 21x21 and 31x31 without padding.
     for size in (15, 21, 31):
         sample_x = torch.zeros(2, 3, size, size)
-        out = m0_param(sample_x)
+        out = m0_params(sample_x)
         assert out.shape == (2, 1, size, size)
-        assert check_model_contract(m0_param, sample_x, steps=4) is False
+        assert check_model_contract(m0_params, sample_x, steps=4) is False
 
     assert check_model_contract(m0_compute, torch.zeros(2, 3, 15, 15), steps=4) is False
-
-    macs_1 = estimate_conv_macs(m0_param, (1, 3, 15, 15))
-    macs_4 = estimate_conv_macs(m0_compute, (1, 3, 15, 15))
-    assert macs_4 > macs_1 > 0
 
 
 def test_weighted_free_wall_bce_zero_logits_and_gradient_signs():
@@ -85,8 +88,6 @@ def test_weighted_free_wall_bce_zero_logits_and_gradient_signs():
     walls = x[:, 0:1] > 0.5
     pos = y > 0.5
     free_neg = (~walls) & (~pos)
-    # Increasing path logits decreases loss (negative gradient);
-    # increasing free-negative or wall logits increases loss (positive gradient).
     assert (z.grad[pos] < 0).all()
     assert (z.grad[free_neg] > 0).all()
     assert (z.grad[walls] > 0).all()
@@ -97,7 +98,6 @@ def test_losses_no_wall_fallback_dice_and_multistep():
     x, y = ds.tensors
     z = torch.randn_like(y)
 
-    # No-wall raster must fall back cleanly to free loss without NaN.
     x_no_wall = x.clone()
     x_no_wall[:, 0] = 0.0
     loss_no_wall = WeightedFreeWallBCELoss(pos_weight=5.0, lambda_wall=0.2)(z, x_no_wall, y)
@@ -114,15 +114,20 @@ def test_losses_no_wall_fallback_dice_and_multistep():
     assert step_loss.item() == pytest.approx(expected.item(), rel=1e-6)
 
 
-def test_calibrate_threshold_prefers_0_5_on_exact_tie():
+def test_calibrate_threshold_and_earliest_epoch_tiebreak():
     ds = _synthetic_maze_dataset(n=2, size=15, seed_offset=300)
     x, y = ds.tensors
-    # Strong logits -> every threshold in [0.1, ..., 0.9] yields identical 100% strict solve & IoU.
     logits = torch.where(y > 0.5, torch.tensor(10.0), torch.tensor(-10.0))
     tau, best, sweep = calibrate_threshold(x, y, logits)
     assert len(sweep) == 9
     assert tau == pytest.approx(0.5)
     assert best["strict_solve_rate"] == pytest.approx(1.0)
+
+    # Exact tie on strict_solve and mean_iou keeps the earlier epoch.
+    best_prev = {"strict_solve_rate": 0.5, "mean_iou": 0.8}
+    assert is_better_checkpoint({"strict_solve_rate": 0.5, "mean_iou": 0.8}, best_prev) is False
+    assert is_better_checkpoint({"strict_solve_rate": 0.5, "mean_iou": 0.81}, best_prev) is True
+    assert is_better_checkpoint({"strict_solve_rate": 0.6, "mean_iou": 0.1}, best_prev) is True
 
 
 def test_training_harness_checkpoint_and_resume(tmp_path):
@@ -131,7 +136,7 @@ def test_training_harness_checkpoint_and_resume(tmp_path):
 
     config = {
         "seed": 42,
-        "model": {"name": "m0_compute", "hidden_channels": 16, "train_iterations": 2},
+        "model": {"name": "m0_compute", "hidden_channels": 16, "num_blocks": 2, "train_iterations": 2},
         "training": {"optimizer": "adamw", "learning_rate": 0.01, "batch_size": 4, "max_epochs": 3},
         "loss": {"name": "weighted_free_wall_bce", "lambda_wall": 0.2},
         "compute": {"device": "cpu", "checkpoint_resume": True},
@@ -144,7 +149,7 @@ def test_training_harness_checkpoint_and_resume(tmp_path):
     meta1 = train_model(model, train_ds, val_ds, config, run_dir)
     assert meta1["training_stats"]["epochs_completed"] == 3
     assert (run_dir / "best.pt").exists()
-    assert (run_dir / "last.pt").exists()
+    assert (run_dir / "last.ckpt").exists()
     assert (run_dir / "run_metadata.json").exists()
     assert (run_dir / "history.json").exists()
 

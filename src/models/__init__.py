@@ -7,7 +7,11 @@ from src.models.baseline import (
     count_parameters,
     estimate_conv_macs,
 )
-from src.models.interface import ModelContractError, check_model_contract, select_iterations
+from src.models.interface import (
+    ModelContractError,
+    check_model_contract,
+    select_iterations,
+)
 
 __all__ = [
     "FeedforwardMazeCNN",
