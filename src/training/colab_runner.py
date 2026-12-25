@@ -36,6 +36,9 @@ CHEBLI_PHASES: dict[str, tuple[tuple[str, int, str], ...]] = {
         ("configs/exp_m1.yaml", 456, "full/m1/seed456"),
     ),
 }
+CHEBLI_PHASES["all_full"] = (
+    CHEBLI_PHASES["round1"] + CHEBLI_PHASES["round2"] + CHEBLI_PHASES["round3"]
+)
 
 
 def run_research_b_phase(
