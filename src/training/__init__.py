@@ -1,6 +1,8 @@
 """Training objectives, shared training harness and M1/M2 supervision ablation."""
 
 from src.training.ablation import (
+    check_supervision_pair,
+    compare_supervision_runs,
     run_supervision_ablation,
     run_supervision_ablation_from_config,
     verify_initial_parity,
@@ -40,6 +42,9 @@ __all__ = [
     "predict_loader",
     "prob_to_logit",
     "resolve_device",
+    # M1/M2 supervision comparison (issue #6).
+    "check_supervision_pair",
+    "compare_supervision_runs",
     "run_supervision_ablation",
     "run_supervision_ablation_from_config",
     "run_training_from_config",
