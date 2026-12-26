@@ -118,3 +118,81 @@ def test_run_supervision_ablation_end_to_end(tmp_path):
     assert (tmp_path / "ablation" / "m1-seed42" / "best.pt").exists()
     assert (tmp_path / "ablation" / "m2-seed42" / "best.pt").exists()
     assert (tmp_path / "ablation" / "ablation_summary_seed42.json").exists()
+
+
+def test_recurrent_model_reuses_one_block_and_one_head_at_every_step():
+    from src.models.baseline import ResidualConvBlock
+
+    model = build_model({"name": "m1", "hidden_channels": 16, "train_iterations": 8})
+    assert sum(isinstance(m, ResidualConvBlock) for m in model.modules()) == 1
+    assert sum(isinstance(m, torch.nn.Conv2d) for m in model.modules()) == 4  # stem, 2 block convs, head
+    # The parameter count does not depend on the number of steps.
+    assert count_parameters(model) == count_parameters(
+        build_model({"name": "m1", "hidden_channels": 16, "train_iterations": 32})
+    )
+
+    calls = {"block": 0, "head": 0}
+    hooks = [
+        model.block.register_forward_hook(lambda *_: calls.__setitem__("block", calls["block"] + 1)),
+        model.head.register_forward_hook(lambda *_: calls.__setitem__("head", calls["head"] + 1)),
+    ]
+    x = torch.randn(2, 3, 15, 15)
+    seq = model(x, steps=5, return_all=True)
+    assert calls == {"block": 5, "head": 5}
+    for hook in hooks:
+        hook.remove()
+
+    # Every step contributes to the gradient of the shared block.
+    grads = []
+    for t in range(5):
+        model.zero_grad()
+        model(x, steps=5, return_all=True)[:, t].sum().backward()
+        grads.append(model.block.net[0].weight.grad.abs().sum().item())
+    assert all(g > 0 for g in grads)
+    assert torch.isfinite(seq).all()
+
+
+def test_compare_supervision_runs_accepts_pairs_and_rejects_mismatches(tmp_path):
+    import json
+    import shutil
+
+    from src.training import check_supervision_pair, compare_supervision_runs
+
+    train_ds = _tiny_mazes(n=6, size=15, offset=900)
+    val_ds = _tiny_mazes(n=4, size=15, offset=950)
+    cfg = {
+        "seed": 42,
+        "model": {"name": "m2", "hidden_channels": 8, "train_iterations": 3},
+        "loss": {"name": "weighted_free_wall_bce", "lambda_wall": 0.2},
+        "training": {"optimizer": "adamw", "learning_rate": 0.005, "batch_size": 3, "max_epochs": 1},
+        "compute": {"device": "cpu", "checkpoint_resume": False},
+        "evaluation": {"probability_threshold": 0.5},
+    }
+    root = tmp_path / "pair"
+    trained = run_supervision_ablation(cfg, train_ds, val_ds, root, seed=42)
+    m1_dir, m2_dir = root / "m1-seed42", root / "m2-seed42"
+
+    compared = compare_supervision_runs(m1_dir, m2_dir)
+    assert compared["delta_m2_minus_m1"] == trained["delta_m2_minus_m1"]
+    assert compared["m1"]["run_id"] == "m1-seed42"
+
+    # Swapped runs, another learning rate or another training set are not a pair.
+    with pytest.raises(ValueError, match="supervision 'mean', expected 'final'"):
+        compare_supervision_runs(m2_dir, m1_dir)
+    other = tmp_path / "other"
+    shutil.copytree(m2_dir, other)
+    meta = json.loads((other / "run_metadata.json").read_text(encoding="utf-8"))
+    meta["config"]["training"]["learning_rate"] = 0.01
+    meta["train_samples"] = 7
+    (other / "run_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"config training\.learning_rate differs: 0\.005 vs 0\.01"):
+        compare_supervision_runs(m1_dir, other)
+
+    # Run-identity hashes are compared when both runs recorded them.
+    meta_m1 = json.loads((m1_dir / "run_metadata.json").read_text(encoding="utf-8"))
+    meta_m2 = json.loads((m2_dir / "run_metadata.json").read_text(encoding="utf-8"))
+    meta_m1["hashes"] = {"init_state_sha256": "a" * 64}
+    meta_m2["hashes"] = {"init_state_sha256": "b" * 64}
+    assert check_supervision_pair(meta_m1, meta_m2) == ["init_state_sha256 differs: aaaaaaaaaaaa vs bbbbbbbbbbbb"]
+    meta_m2["hashes"] = {"init_state_sha256": "a" * 64}
+    assert check_supervision_pair(meta_m1, meta_m2) == []
