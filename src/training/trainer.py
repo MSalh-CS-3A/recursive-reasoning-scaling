@@ -166,6 +166,35 @@ def check_resume_compatible(ckpt: dict, identity: dict, checkpoint_path: Path | 
         )
 
 
+def progressive_loss(
+    model: nn.Module,
+    x: torch.Tensor,
+    y: torch.Tensor,
+    loss_fn: nn.Module,
+    max_steps: int,
+    supervision: str,
+    generator: torch.Generator,
+) -> torch.Tensor:
+    """Progressive loss of Bansal et al. (2022), "End-to-end algorithm synthesis with recurrent networks".
+
+    Draw n in [0, max_steps - 1] and k in [1, max_steps - n]. Run n iterations without gradient,
+    detach the state, then run k iterations with gradient and apply the loss to their readouts:
+    the last one (`final`, M1) or the mean over the k steps (`mean`, M2). The model cannot rely on
+    the iteration count, so it is pushed to improve its state from wherever it starts.
+    """
+    if not hasattr(model, "unroll") or max_steps < 2:
+        raise ValueError("The progressive loss needs a recurrent model and train_iterations >= 2")
+    n = int(torch.randint(0, max_steps, (1,), generator=generator))
+    k = int(torch.randint(1, max_steps - n + 1, (1,), generator=generator))
+    with torch.no_grad():
+        h = model.initial_state(x)
+        for _ in range(n):
+            h = model.step(h, x)
+    seq, _ = model.unroll(x, h.detach(), k)
+    target = seq if supervision == "mean" else seq[:, -1]
+    return compute_step_loss(loss_fn, target, x, y)
+
+
 def _sync(device: torch.device) -> None:
     if device.type == "cuda":
         torch.cuda.synchronize(device)
@@ -307,6 +336,14 @@ def train_model(
     train_steps = model_cfg.get("train_iterations")
     train_steps = None if train_steps is None else int(train_steps)
     fixed_tau = float(eval_cfg.get("probability_threshold", 0.5))
+    # Optional progressive loss (stability trials): loss = (1 - alpha) * standard + alpha * progressive.
+    progressive_cfg = train_cfg.get("progressive") or {}
+    progressive_alpha = float(progressive_cfg["alpha"]) if "alpha" in progressive_cfg else None
+    if progressive_alpha is not None:
+        if not 0.0 < progressive_alpha <= 1.0:
+            raise ValueError(f"training.progressive.alpha must be in (0, 1], got {progressive_alpha}")
+        if not hasattr(model, "unroll") or train_steps is None or train_steps < 2:
+            raise ValueError("training.progressive needs a recurrent model and train_iterations >= 2")
 
     train_eval_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=False)
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
@@ -388,6 +425,10 @@ def train_model(
         order = epoch_permutation(len(train_dataset), seed, epoch)
         order_sha256 = ids_sha256([train_ids[index] for index in order])
         train_loader = DataLoader(train_dataset, batch_size=batch_size, sampler=order)
+        # The progressive draws use their own generator, so the batch order stays the same as without them.
+        progress_gen = (
+            torch.Generator().manual_seed(seed * 100_003 + epoch) if progressive_alpha is not None else None
+        )
 
         model.train()
         epoch_losses = []
@@ -397,6 +438,9 @@ def train_model(
             seq = model(x, steps=train_steps, return_all=True)
             target_logits = seq if supervision == "mean" else seq[:, -1]
             loss = compute_step_loss(loss_fn, target_logits, x, y)
+            if progressive_alpha is not None:
+                prog = progressive_loss(model, x, y, loss_fn, train_steps, supervision, progress_gen)
+                loss = (1.0 - progressive_alpha) * loss + progressive_alpha * prog
             loss.backward()
             optimizer.step()
             optimizer_steps += 1
@@ -534,6 +578,7 @@ def train_model(
             "mac_input_shape": list(input_shape),
             "train_iterations": train_steps,
             "supervision": supervision,
+            "progressive_alpha": progressive_alpha,
         },
         "training_stats": {
             "epochs_completed": len(history),

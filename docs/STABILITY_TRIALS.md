@@ -1,0 +1,64 @@
+# M1/M2 stability trials
+
+Status: proposal and tooling, to be agreed in #20. The trial results listed below are exploratory.
+
+## Why
+
+The main question of #20 is whether a recurrent CNN trained for 8 steps solves more mazes when it runs longer. With the block agreed in #20, it cannot:
+
+- **The models collapse after 8 steps.** In the 1,000 / 200 pilots of PR #25, validation strict at the calibrated threshold goes from 0.681 at T = 8 to 0.006 at T = 16 for M1, and from 0.710 to 0.081 for M2. Both reach 0 at T = 64.
+- **The state explodes.** The RMS of the hidden state grows by about 1.7× per step for M1 and 1.35× for M2, and the predictions spread onto walls.
+- **The full runs show the same.** The Colab runs reported in PR #26 collapse in the same way on 10,000 mazes.
+
+M0-Compute solves every validation maze whose path has 17 edges or fewer, which is its receptive field. All its errors are on longer paths. The held-out OOD splits have much longer paths (median 26 for OOD-L and 44 for 31×31), so this is where extra iterations could help.
+
+## Variants
+
+There are three update rules and two training objectives. Each combination is trained for M1 (final supervision) and for M2 (mean over the supervised steps), giving 12 configs in `configs/trials/`.
+
+| Update (`model.update`, `model.state_norm`) | What changes | Parameters | MACs at T = 8 |
+|---|---|---:|---:|
+| `ref`: `residual`, `none` | the block of #20 | 77,441 | 136.22M |
+| `rms`: `residual`, `rms` | the state is rescaled after every update to unit RMS over channels at each pixel, with a learned gain per channel. It uses no spatial statistics, so it behaves the same on every grid size. | 77,505 | 136.22M |
+| `gru`: `gru`, `none` | a convolutional GRU with input reinjection: `z, r = σ(W [h, x])`, `h~ = tanh(W_h [r·h, x])`, `h' = (1 − z)·h + z·h~`. The state stays bounded at any number of steps. The width is C = 52, to stay within 2% of M1's budget. | 78,885 | 139.32M |
+
+| Training (`training.progressive`) | What changes |
+|---|---|
+| standard | the loss of #20 at T_train = 8 |
+| `_prog` | `(1 − α)·standard + α·progressive`, with α = 0.5. The progressive term follows Bansal et al. (2022): draw n in [0, 7] and k in [1, 8 − n], run n steps without gradient, detach the state, run k steps with gradient, and apply the loss to the last readout (M1) or to the mean over the k readouts (M2). The draws use their own generator, so the batch order and its hash do not change. |
+
+M1 and M2 still differ only by the supervision. If a new block is selected, M0-Compute and M0-Params must receive it too before the main runs, and the parameter and MAC table of #20 must be recomputed.
+
+## Selection, without the final test
+
+The test splits of Wilson v2 were opened in PR #26 before the architecture was settled. From now on they serve as **development splits** for these trials. The final report needs **fresh test splits**: the same protocol and cells, a new seed namespace, and no topology repeated from v2.
+
+Each trial is trained once (seed 42, 10,000 / 1,000 mazes, 50 epochs) and evaluated with the frozen-checkpoint sweep at T = 1, 2, 4, 8, 16, 32 and 64, at the threshold calibrated on validation:
+
+1. **Stability:** validation strict at T = 64 is at least the value at T = 8 minus 0.01.
+2. **Extrapolation:** on `test_ood_l` and `test_size_21`, strict solve rises with T, so the best budget is above 8 and T = 64 beats T = 8.
+3. **Cost:** training time and latency per budget.
+
+Report every variant, including the ones that fail.
+
+## Commands
+
+Train one variant, either locally or with `notebooks/colab_train.ipynb` and `CONFIG = "configs/trials/<variant>.yaml"`:
+
+```
+python -m scripts.train --config configs/trials/m1_gru_prog.yaml --output-dir checkpoints/trials/m1_gru_prog/42/01 --seed 42
+```
+
+Evaluate it and tabulate all trials:
+
+```
+python -m scripts.eval_sweep --checkpoint checkpoints/trials/m1_gru_prog/42/01/best.pt \
+    --output-dir outputs/trials/m1_gru_prog --splits validation test_ood_l test_size_21
+python -m scripts.summarize_trials --sweeps-dir outputs/trials --output outputs/trials/summary.md
+```
+
+On a T4, a full run takes about 3–4 minutes for the standard objective. The progressive objective adds up to eight extra steps per batch.
+
+## Results
+
+__RESULTS__

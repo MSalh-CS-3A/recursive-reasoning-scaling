@@ -176,5 +176,7 @@ def build_model(model_cfg: dict) -> nn.Module:
             kernel_size=int(model_cfg.get("kernel_size", 3)),
             block_layers=int(model_cfg.get("recurrent_block_layers", 2)),
             reinject_input=bool(model_cfg.get("reinject_input", True)),
+            update=str(model_cfg.get("update", "residual")),
+            state_norm=str(model_cfg.get("state_norm", "none")),
         )
     raise ValueError(f"Unknown model name: {name}")

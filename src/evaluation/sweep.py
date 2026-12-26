@@ -500,6 +500,8 @@ def evaluate_checkpoint_sweep(
         "checkpoint_git_commit": ckpt.get("git_commit"),
         "dataset_id": ckpt.get("dataset_id"),
         "model_name": config.get("model", {}).get("name"),
+        # Full training config, so variants of one model family can be told apart.
+        "config": config,
         "supervision": config.get("training", {}).get("supervision", "final"),
         "seed": config.get("seed"),
         "params": count_parameters(model),

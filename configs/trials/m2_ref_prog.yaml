@@ -1,0 +1,34 @@
+# Stability trial m2_ref_prog: M2 (mean supervision), reference block of #20 (state grows after T_train); progressive loss with alpha 0.5.
+# Selection on validation and the development OOD splits; see docs/STABILITY_TRIALS.md.
+seed: 42
+data:
+  dataset_root: data/wilson_v2
+  grid_size: 15
+  train_per_cell_limit: null
+  validation_per_cell_limit: null
+model:
+  name: m2
+  hidden_channels: 64
+  kernel_size: 3
+  recurrent_block_layers: 2
+  train_iterations: 8
+  update: residual
+  state_norm: none
+loss:
+  name: weighted_free_wall_bce
+  lambda_wall: 0.2
+training:
+  optimizer: adamw
+  learning_rate: 0.001
+  weight_decay: 0.01
+  batch_size: 64
+  max_epochs: 50
+  supervision: mean
+  progressive:
+    alpha: 0.5
+compute:
+  device: auto
+  checkpoint_resume: true
+evaluation:
+  iterations: [1, 2, 4, 8, 16, 32, 64]
+  probability_threshold: 0.5

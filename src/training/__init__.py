@@ -34,6 +34,7 @@ from src.training.trainer import (
     is_better_checkpoint,
     predict_loader,
     prob_to_logit,
+    progressive_loss,
     resolve_device,
     run_training_from_config,
     sample_ids,
@@ -63,6 +64,7 @@ __all__ = [
     "load_run",
     "plot_history",
     "predict_loader",
+    "progressive_loss",
     "prob_to_logit",
     "resolve_device",
     # M1/M2 supervision comparison (issue #6).
