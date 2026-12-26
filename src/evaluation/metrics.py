@@ -8,12 +8,22 @@ examples solved at one budget that are lost at a later one).
 
 from __future__ import annotations
 
+import math
 from collections import Counter
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 
 from src.evaluation.validator import extract_endpoints, validate_predicted_mask
+
+
+def prob_to_logit(prob: float) -> float:
+    """Convert probability threshold tau in (0, 1) to logit threshold."""
+    if not 0.0 < prob < 1.0:
+        raise ValueError(f"Probability threshold must be in (0, 1), got {prob}")
+    if prob == 0.5:
+        return 0.0
+    return math.log(prob / (1.0 - prob))
 
 
 def _to_numpy(tensor_or_array) -> np.ndarray:
