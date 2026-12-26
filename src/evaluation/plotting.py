@@ -47,27 +47,70 @@ def _mean_std(values: Sequence[float]) -> dict[str, float | int | None]:
     }
 
 
+def _select_policy_block(run: dict, use_selected_threshold: bool) -> dict:
+    if "results_by_policy" in run:
+        policy = "calibrated" if use_selected_threshold else "fixed_0.5"
+        if policy in run["results_by_policy"]:
+            return run["results_by_policy"][policy]
+    tkey = f"{run['selected_threshold']:.1f}" if use_selected_threshold else "0.5"
+    return run["results_by_threshold"][tkey]
+
+
 def aggregate_multi_seed_sweeps(
     sweep_paths: Sequence[Path | str],
     use_selected_threshold: bool = True,
 ) -> dict:
-    """Aggregate one or more `sweep_summary.json` files by model across seeds."""
+    """Aggregate `sweep_summary.json` files keyed strictly by `(model_name, seed)`.
+
+    Raises ValueError on duplicate `(model_name, seed)`, mismatched `dataset_id`,
+    or inconsistent split sample counts across runs.
+    """
+    if not sweep_paths:
+        raise ValueError("No sweep_summary.json files provided for aggregation")
+
+    seen_keys: dict[tuple[str, int], Path] = {}
+    dataset_ids: set[str] = set()
+    split_counts: dict[str, int] = {}
     by_model: dict[str, list[dict]] = defaultdict(list)
-    for path in sweep_paths:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        by_model[str(data["model_name"])].append(data)
+
+    for raw_path in sweep_paths:
+        path = Path(raw_path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        model_name = str(data["model_name"])
+        if data.get("seed") is None:
+            raise ValueError(f"Sweep {path} is missing a numeric seed")
+        seed = int(data["seed"])
+        pair = (model_name, seed)
+        if pair in seen_keys:
+            raise ValueError(
+                f"Duplicate (model, seed)={pair} found in {seen_keys[pair]} and {path}; "
+                "pass one phase or an explicit list of runs"
+            )
+        seen_keys[pair] = path
+
+        if data.get("dataset_id") is not None:
+            dataset_ids.add(str(data["dataset_id"]))
+            if len(dataset_ids) > 1:
+                raise ValueError(f"Mismatched dataset_id across sweeps: {sorted(dataset_ids)}")
+
+        block = _select_policy_block(data, use_selected_threshold)
+        for sp_name, sp_info in block["splits"].items():
+            sp_n = int(sp_info["n"])
+            if sp_name in split_counts and split_counts[sp_name] != sp_n:
+                raise ValueError(
+                    f"Split '{sp_name}' has inconsistent sample count ({sp_n} vs {split_counts[sp_name]}) in {path}"
+                )
+            split_counts[sp_name] = sp_n
+
+        by_model[model_name].append(data)
 
     aggregated: dict[str, dict] = {}
     for model_name, runs in sorted(by_model.items()):
         is_iterative = bool(runs[0]["is_iterative"])
         params = int(runs[0]["params"])
-        seeds = sorted(int(r["seed"]) for r in runs if r.get("seed") is not None)
+        seeds = sorted(int(r["seed"]) for r in runs)
         split_names = sorted({
-            sp
-            for r in runs
-            for sp in r["results_by_threshold"][
-                f"{r['selected_threshold']:.1f}" if use_selected_threshold else "0.5"
-            ]["splits"]
+            sp for r in runs for sp in _select_policy_block(r, use_selected_threshold)["splits"]
         })
 
         splits_agg: dict[str, dict] = {}
@@ -75,12 +118,12 @@ def aggregate_multi_seed_sweeps(
             if not is_iterative:
                 strict_vals, iou_vals = [], []
                 for r in runs:
-                    tkey = f"{r['selected_threshold']:.1f}" if use_selected_threshold else "0.5"
-                    sp = r["results_by_threshold"][tkey]["splits"].get(split_name)
+                    sp = _select_policy_block(r, use_selected_threshold)["splits"].get(split_name)
                     if sp:
                         strict_vals.append(sp["summary"]["strict_solve_rate"])
                         iou_vals.append(sp["summary"]["mean_iou"])
                 splits_agg[split_name] = {
+                    "n": split_counts[split_name],
                     "strict_solve_rate": _mean_std(strict_vals),
                     "mean_iou": _mean_std(iou_vals),
                 }
@@ -88,9 +131,7 @@ def aggregate_multi_seed_sweeps(
                 budgets = sorted({
                     int(s["iteration"])
                     for r in runs
-                    for s in r["results_by_threshold"][
-                        f"{r['selected_threshold']:.1f}" if use_selected_threshold else "0.5"
-                    ]["splits"]
+                    for s in _select_policy_block(r, use_selected_threshold)["splits"]
                     .get(split_name, {})
                     .get("per_step", [])
                 })
@@ -98,8 +139,7 @@ def aggregate_multi_seed_sweeps(
                 for b in budgets:
                     strict_vals, iou_vals = [], []
                     for r in runs:
-                        tkey = f"{r['selected_threshold']:.1f}" if use_selected_threshold else "0.5"
-                        sp = r["results_by_threshold"][tkey]["splits"].get(split_name)
+                        sp = _select_policy_block(r, use_selected_threshold)["splits"].get(split_name)
                         if not sp:
                             continue
                         step_entry = next((s for s in sp["per_step"] if int(s["iteration"]) == b), None)
@@ -112,23 +152,54 @@ def aggregate_multi_seed_sweeps(
                     }
 
                 overthinking_by_to: dict[str, list[float]] = defaultdict(list)
+                gains_by_to: dict[str, list[float]] = defaultdict(list)
+                regressions_by_to: dict[str, list[float]] = defaultdict(list)
+                delta_by_to: dict[str, list[float]] = defaultdict(list)
+
                 for r in runs:
-                    tkey = f"{r['selected_threshold']:.1f}" if use_selected_threshold else "0.5"
-                    sp = r["results_by_threshold"][tkey]["splits"].get(split_name)
-                    if sp and sp.get("overthinking_from_train"):
-                        for item in sp["overthinking_from_train"]:
-                            if item["regression_rate"] is not None:
-                                overthinking_by_to[str(item["to_iteration"])].append(item["regression_rate"])
+                    sp = _select_policy_block(r, use_selected_threshold)["splits"].get(split_name)
+                    if not (sp and sp.get("overthinking_from_train")):
+                        continue
+                    sp_n = int(sp["n"])
+                    anchor = sp.get("train_iterations")
+                    rate_by_t = {int(s["iteration"]): float(s["strict_solve_rate"]) for s in sp["per_step"]}
+                    for item in sp["overthinking_from_train"]:
+                        to_t = int(item["to_iteration"])
+                        to_key = str(to_t)
+                        gains = int(item["incorrect_to_correct"])
+                        regs = int(item["correct_to_incorrect"])
+                        gains_by_to[to_key].append(gains)
+                        regressions_by_to[to_key].append(regs)
+                        if anchor is not None and anchor in rate_by_t and to_t in rate_by_t:
+                            delta_actual = rate_by_t[to_t] - rate_by_t[anchor]
+                            delta_from_counts = (gains - regs) / sp_n
+                            if abs(delta_actual - delta_from_counts) > 1e-9:
+                                raise ValueError(
+                                    f"Solve-rate delta mismatch on {model_name}/{split_name} T={to_t}: "
+                                    f"{delta_actual} vs (gains-regressions)/N={delta_from_counts}"
+                                )
+                            delta_by_to[to_key].append(delta_actual)
+                        if item["regression_rate"] is not None:
+                            overthinking_by_to[to_key].append(item["regression_rate"])
 
                 splits_agg[split_name] = {
+                    "n": split_counts[split_name],
                     "budgets": budgets,
                     "by_budget": by_budget,
                     "overthinking_from_train": {
                         k: _mean_std(v) for k, v in sorted(overthinking_by_to.items(), key=lambda kv: int(kv[0]))
                     },
+                    "gains_from_train": {
+                        k: _mean_std(v) for k, v in sorted(gains_by_to.items(), key=lambda kv: int(kv[0]))
+                    },
+                    "regressions_from_train": {
+                        k: _mean_std(v) for k, v in sorted(regressions_by_to.items(), key=lambda kv: int(kv[0]))
+                    },
+                    "delta_from_train": {
+                        k: _mean_std(v) for k, v in sorted(delta_by_to.items(), key=lambda kv: int(kv[0]))
+                    },
                 }
 
-        # Aggregate latency benchmarks on 15x15 by budget.
         lat_by_budget: dict[str, list[float]] = defaultdict(list)
         macs_by_budget: dict[str, list[float]] = defaultdict(list)
         for r in runs:
@@ -140,6 +211,7 @@ def aggregate_multi_seed_sweeps(
 
         aggregated[model_name] = {
             "model_name": model_name,
+            "dataset_id": next(iter(dataset_ids), None),
             "is_iterative": is_iterative,
             "params": params,
             "seeds": seeds,
@@ -152,12 +224,13 @@ def aggregate_multi_seed_sweeps(
 
 
 def format_summary_markdown(aggregated: dict, target_budget: int = 8) -> str:
-    """Render a concise multi-seed Markdown comparison table across splits."""
+    """Render a multi-seed Markdown comparison table listing actual seeds per model."""
     splits = [s for s in SPLIT_TITLES if any(s in m["splits"] for m in aggregated.values())]
     header = ["Model", "Params", "Seeds", *(SPLIT_TITLES[s] for s in splits)]
     lines = ["| " + " | ".join(header) + " |", "|---" * len(header) + "|"]
     for name, info in aggregated.items():
-        cells = [f"`{name}`", f"{info['params']:,}", str(info["num_runs"])]
+        seed_list = ", ".join(str(s) for s in info["seeds"])
+        cells = [f"`{name}`", f"{info['params']:,}", seed_list]
         for sp in splits:
             sp_data = info["splits"].get(sp)
             if not sp_data:
@@ -177,6 +250,38 @@ def format_summary_markdown(aggregated: dict, target_budget: int = 8) -> str:
             else:
                 cells.append(f"{stat['mean'] * 100:.1f}%")
         lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def format_gains_regressions_markdown(aggregated: dict, train_iterations: int = 8) -> str:
+    """Render Gains vs T_train and Regressions vs T_train table (issue #20 §6)."""
+    lines = [
+        f"| Model | Split | N | Budget | S({train_iterations}) | S(T) | Delta (pp) | Gains vs {train_iterations} | Regressions vs {train_iterations} | Overthinking (%) |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for name, info in aggregated.items():
+        if not info["is_iterative"]:
+            continue
+        for sp_name in SPLIT_TITLES:
+            sp = info["splits"].get(sp_name)
+            if not sp or not sp.get("gains_from_train"):
+                continue
+            n_val = sp["n"]
+            s_base = sp["by_budget"].get(str(train_iterations), {}).get("strict_solve_rate", {}).get("mean")
+            if s_base is None:
+                continue
+            for to_key in sorted(sp["gains_from_train"], key=int):
+                s_to = sp["by_budget"][to_key]["strict_solve_rate"]["mean"]
+                gains = sp["gains_from_train"][to_key]["mean"]
+                regs = sp["regressions_from_train"][to_key]["mean"]
+                delta_pp = (s_to - s_base) * 100.0
+                ot = sp["overthinking_from_train"].get(to_key, {}).get("mean")
+                ot_str = "—" if ot is None else f"{ot * 100.0:.1f}%"
+                lines.append(
+                    f"| `{name}` | `{sp_name}` | {n_val} | {to_key} | "
+                    f"{s_base * 100:.1f}% | {s_to * 100:.1f}% | {delta_pp:+.1f} | "
+                    f"{gains:.1f} | {regs:.1f} | {ot_str} |"
+                )
     return "\n".join(lines)
 
 
@@ -237,7 +342,14 @@ def plot_scaling_curves(aggregated: dict, output_path: Path | str, train_iterati
 
     handles, labels = axes[0][0].get_legend_handles_labels()
     if handles:
-        fig.legend(handles, labels, loc="upper center", ncol=min(5, len(labels)), frameon=False, bbox_to_anchor=(0.5, 1.03))
+        fig.legend(
+            handles,
+            labels,
+            loc="upper center",
+            ncol=min(5, len(labels)),
+            frameon=False,
+            bbox_to_anchor=(0.5, 1.03),
+        )
     fig.tight_layout()
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -258,7 +370,15 @@ def plot_compute_frontier(aggregated: dict, output_path: Path | str, split_name:
             macs = info["macs_15x15"].get("single", {}).get("mean")
             rate = sp["strict_solve_rate"]["mean"]
             if macs is not None and rate is not None:
-                ax.scatter([macs / 1e6], [rate * 100.0], label=style["label"], color=style["color"], marker=style["marker"], s=80, zorder=4)
+                ax.scatter(
+                    [macs / 1e6],
+                    [rate * 100.0],
+                    label=style["label"],
+                    color=style["color"],
+                    marker=style["marker"],
+                    s=80,
+                    zorder=4,
+                )
         else:
             xs, ys = [], []
             for b in sp["budgets"]:
@@ -274,6 +394,53 @@ def plot_compute_frontier(aggregated: dict, output_path: Path | str, split_name:
     ax.set_xlabel("Estimated Conv2d MACs per sample (millions, 15x15)")
     ax.set_ylabel("Strict solve rate (%)")
     ax.set_title(f"Compute / accuracy frontier — {SPLIT_TITLES.get(split_name, split_name)}", fontweight="bold")
+    ax.set_ylim(-2.0, 105.0)
+    ax.grid(True, alpha=0.25)
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def plot_latency_frontier(aggregated: dict, output_path: Path | str, split_name: str = "test_id") -> Path:
+    """Plot strict solve rate vs measured 15x15 latency (ms/sample) per issue #20 §5."""
+    fig, ax = plt.subplots(figsize=(6.8, 4.4))
+    for model_name, info in aggregated.items():
+        sp = info["splits"].get(split_name)
+        if not sp:
+            continue
+        style = MODEL_STYLES.get(model_name, {"label": model_name, "color": None, "linestyle": "-", "marker": "o"})
+        if not info["is_iterative"]:
+            lat = info["latency_15x15_ms_per_sample"].get("single", {}).get("mean")
+            rate = sp["strict_solve_rate"]["mean"]
+            if lat is not None and rate is not None:
+                ax.scatter(
+                    [lat],
+                    [rate * 100.0],
+                    label=style["label"],
+                    color=style["color"],
+                    marker=style["marker"],
+                    s=80,
+                    zorder=4,
+                )
+        else:
+            xs, ys = [], []
+            for b in sp["budgets"]:
+                lat = info["latency_15x15_ms_per_sample"].get(str(b), {}).get("mean")
+                rate = sp["by_budget"][str(b)]["strict_solve_rate"]["mean"]
+                if lat is not None and rate is not None:
+                    xs.append(lat)
+                    ys.append(rate * 100.0)
+            if xs:
+                ax.plot(xs, ys, label=style["label"], color=style["color"], marker=style["marker"], linewidth=2.0)
+
+    ax.set_xscale("log")
+    ax.set_xlabel("Measured inference latency (ms / sample, 15x15)")
+    ax.set_ylabel("Strict solve rate (%)")
+    ax.set_title(f"Latency / accuracy frontier — {SPLIT_TITLES.get(split_name, split_name)}", fontweight="bold")
     ax.set_ylim(-2.0, 105.0)
     ax.grid(True, alpha=0.25)
     ax.legend(frameon=False)
@@ -308,7 +475,6 @@ def plot_qualitative_trajectory(
     ncols = len(budgets) + 1
     fig, axes = plt.subplots(1, ncols, figsize=(2.6 * ncols, 3.0), constrained_layout=True)
 
-    # Panel 0: maze + ground-truth path
     gt_img = np.where(walls, 0.15, 0.95)
     gt_img = np.where(gt, 0.55, gt_img)
     axes[0].imshow(gt_img, cmap="viridis", vmin=0.0, vmax=1.0)
@@ -395,25 +561,38 @@ def plot_overthinking_comparison(
 
 
 def generate_all_report_artifacts(
-    sweeps_dir: Path | str,
-    output_dir: Path | str,
+    sweeps_dir: Path | str | None = None,
+    output_dir: Path | str = Path("reports/experiments"),
     train_iterations: int = 8,
+    *,
+    sweep_paths: Sequence[Path | str] | None = None,
+    phase: str | None = None,
 ) -> dict:
-    """Discover all `sweep_summary.json` files under `sweeps_dir` and build tables & figures."""
-    sweep_files = sorted(Path(sweeps_dir).rglob("sweep_summary.json"))
-    if not sweep_files:
-        raise FileNotFoundError(f"No sweep_summary.json files found under {sweeps_dir}")
+    """Aggregate one phase (or explicit sweep list) and build tables & figures."""
+    if sweep_paths is not None:
+        files = [Path(p) for p in sweep_paths]
+    elif sweeps_dir is not None:
+        base = Path(sweeps_dir) / phase if phase else Path(sweeps_dir)
+        files = sorted(base.rglob("sweep_summary.json"))
+    else:
+        raise ValueError("Provide either sweeps_dir or an explicit sweep_paths list")
+
+    if not files:
+        raise FileNotFoundError("No sweep_summary.json files found for the requested phase/paths")
 
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    aggregated = aggregate_multi_seed_sweeps(sweep_files, use_selected_threshold=True)
+    aggregated = aggregate_multi_seed_sweeps(files, use_selected_threshold=True)
 
     (out / "multi_seed_summary.json").write_text(json.dumps(aggregated, indent=2) + "\n", encoding="utf-8")
     table_t8 = format_summary_markdown(aggregated, target_budget=train_iterations)
     table_t64 = format_summary_markdown(aggregated, target_budget=64)
+    table_gains = format_gains_regressions_markdown(aggregated, train_iterations=train_iterations)
     (out / "summary_tables.md").write_text(
         f"# Multi-seed experiment summary\n\n## Strict solve rate at T={train_iterations}\n\n"
-        f"{table_t8}\n\n## Strict solve rate at T=64 (M0 single pass)\n\n{table_t64}\n",
+        f"{table_t8}\n\n## Strict solve rate at T=64 (M0 single pass)\n\n{table_t64}\n\n"
+        f"## Scaling relative to T={train_iterations} (Gains vs {train_iterations} / Regressions vs {train_iterations})\n\n"
+        f"{table_gains}\n",
         encoding="utf-8",
     )
     plot_scaling_curves(aggregated, out / "scaling_curves.png", train_iterations=train_iterations)
@@ -427,5 +606,6 @@ def generate_all_report_artifacts(
     for split_name in ("test_id", "test_ood_le"):
         if any(split_name in m["splits"] for m in aggregated.values()):
             plot_compute_frontier(aggregated, out / f"compute_frontier_{split_name}.png", split_name=split_name)
+            plot_latency_frontier(aggregated, out / f"latency_frontier_{split_name}.png", split_name=split_name)
 
     return aggregated
