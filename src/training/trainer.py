@@ -3,14 +3,26 @@
 Implements the training, checkpointing, threshold calibration and run-metadata
 logging contract specified in docs/EXPERIMENTS.md, docs/LOSS_AND_EVALUATION.md
 and issue #20.
+
+After every epoch the run directory holds `history.json` (one record per epoch)
+and `status.json` (current epoch, best epoch, elapsed time and estimated time
+left), so a run can be followed or resumed after a lost Colab session.
+
+Each run records the hashes that issue #20 uses to check paired runs: the initial
+weights, the ordered train and validation sample IDs and the batch order of every
+epoch. Resuming from `last.ckpt` is refused when the commit, the dataset or a
+training setting other than `max_epochs` has changed.
 """
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import math
 import platform
-from collections.abc import Sequence
+import random
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -26,8 +38,19 @@ from src.evaluation.metrics import evaluate_batch
 from src.models.baseline import build_model, count_parameters, estimate_conv_macs
 from src.revision import git_commit_sha
 from src.training.losses import build_loss, compute_free_pos_weight, compute_step_loss
+from src.training.progress import estimate_remaining_seconds
 
 DEFAULT_THRESHOLD_GRID: tuple[float, ...] = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+
+EpochCallback = Callable[[list[dict], int], None]
+"""Called after each epoch with the run history so far and the epoch budget `max_epochs`."""
+
+
+def _write_json(path: Path, payload) -> None:
+    """Write JSON through a temporary file so a reader never sees a half-written file."""
+    tmp_path = path.with_name(path.name + ".tmp")
+    tmp_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    tmp_path.replace(path)
 
 
 def prob_to_logit(prob: float) -> float:
@@ -50,11 +73,97 @@ def resolve_device(requested: str = "auto") -> torch.device:
 
 
 def seed_model_init(seed: int) -> None:
-    """Seed PyTorch and NumPy RNGs for model initialization."""
+    """Seed Python, NumPy and PyTorch RNGs for model initialization."""
+    random.seed(seed)
     torch.manual_seed(seed)
     np.random.seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def state_dict_sha256(model: nn.Module) -> str:
+    """SHA-256 of a model's parameters and buffers: names, dtypes, shapes and exact values.
+
+    Two models built from the same seed and architecture, such as M1 and M2, give the same hash.
+    """
+    digest = hashlib.sha256()
+    for name, tensor in sorted(model.state_dict().items()):
+        values = tensor.detach().cpu().contiguous()
+        digest.update(f"{name}|{values.dtype}|{tuple(values.shape)}\n".encode("utf-8"))
+        digest.update(values.reshape(-1).view(torch.uint8).numpy().tobytes())
+    return digest.hexdigest()
+
+
+def sample_ids(dataset) -> list[str]:
+    """Sample IDs in dataset order: the manifest `id` of a MazeDataset, else the position."""
+    rows = getattr(dataset, "rows", None)
+    if rows is not None and len(rows) == len(dataset) and all("id" in row for row in rows):
+        return [str(row["id"]) for row in rows]
+    return [str(index) for index in range(len(dataset))]
+
+
+def ids_sha256(ids: Sequence[str]) -> str:
+    """SHA-256 of an ordered list of sample IDs (one ID per line)."""
+    return hashlib.sha256("\n".join(ids).encode("utf-8")).hexdigest()
+
+
+def epoch_permutation(num_samples: int, seed: int, epoch: int) -> list[int]:
+    """Training order of one epoch: a permutation drawn from a CPU generator seeded with seed + epoch.
+
+    The permutation is drawn explicitly rather than by `DataLoader(shuffle=True)`, whose order also
+    depends on how the loader consumes its generator. The same seed and epoch therefore give the
+    same order for every model and PyTorch version.
+    """
+    generator = torch.Generator().manual_seed(int(seed) + int(epoch))
+    return torch.randperm(int(num_samples), generator=generator).tolist()
+
+
+# Settings allowed to differ when a run resumes from `last.ckpt`: where it runs and how long.
+_RESUME_FREE_KEYS = frozenset({"compute", "data.dataset_root", "training.max_epochs"})
+
+
+def _flatten(config: dict, prefix: str = "") -> dict[str, object]:
+    flat: dict[str, object] = {}
+    for key, value in config.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict):
+            flat.update(_flatten(value, f"{name}."))
+        else:
+            flat[name] = value
+    return flat
+
+
+def _resume_settings(config: dict) -> dict[str, object]:
+    return {
+        key: value
+        for key, value in _flatten(copy.deepcopy(config)).items()
+        if not any(key == free or key.startswith(f"{free}.") for free in _RESUME_FREE_KEYS)
+    }
+
+
+def check_resume_compatible(ckpt: dict, identity: dict, checkpoint_path: Path | str) -> None:
+    """Raise ValueError if `last.ckpt` belongs to a run with another commit, dataset or settings.
+
+    `identity` holds the current `git_commit`, `dataset_id`, `train_ids_sha256`, `val_ids_sha256`
+    and `config`. Values missing on either side (older checkpoints, unknown commit) are skipped.
+    The device, the dataset location and `max_epochs` may change.
+    """
+    problems = []
+    for key in ("git_commit", "dataset_id", "train_ids_sha256", "val_ids_sha256"):
+        saved, current = ckpt.get(key), identity.get(key)
+        if saved is not None and current is not None and saved != current:
+            problems.append(f"{key} {saved} -> {current}")
+    if "config" in ckpt:
+        saved_cfg = _resume_settings(ckpt["config"])
+        current_cfg = _resume_settings(identity["config"])
+        for key in sorted(saved_cfg.keys() | current_cfg.keys()):
+            if saved_cfg.get(key) != current_cfg.get(key):
+                problems.append(f"{key} {saved_cfg.get(key)!r} -> {current_cfg.get(key)!r}")
+    if problems:
+        raise ValueError(
+            f"Cannot resume {checkpoint_path}: the run was started with different settings "
+            f"({'; '.join(problems)}). Start a new attempt in a new run directory instead."
+        )
 
 
 def _sync(device: torch.device) -> None:
@@ -166,14 +275,22 @@ def train_model(
     config: dict,
     output_dir: Path | str,
     run_id: str | None = None,
+    on_epoch_end: EpochCallback | None = None,
 ) -> dict:
-    """Train a maze model with validation checkpointing, resume and full run logging."""
+    """Train a maze model with validation checkpointing, resume and full run logging.
+
+    `on_epoch_end`, if given, is called after each epoch once `last.ckpt`, `history.json`
+    and `status.json` are written. It receives the history list (read only) and `max_epochs`.
+    """
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
 
     seed = int(config.get("seed", 42))
     compute_cfg = config.get("compute", {})
     model_cfg = config.get("model", {})
+    if run_id is None:
+        start_tag = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        run_id = f"{model_cfg.get('name', 'model')}-seed{seed}-{start_tag}"
     train_cfg = config.get("training", {})
     loss_cfg = config.get("loss", {})
     eval_cfg = config.get("evaluation", {})
@@ -198,6 +315,19 @@ def train_model(
     class_balance = compute_free_pos_weight(train_dataset)
     loss_fn = build_loss(loss_cfg, pos_weight=float(class_balance["pos_weight"]))
 
+    # Identity of the run (issue #20): initial weights, ordered sample IDs, commit and dataset.
+    init_state_sha256: str | None = state_dict_sha256(model)
+    train_ids = sample_ids(train_dataset)
+    git_commit = git_commit_sha()
+    dataset_id = getattr(train_dataset, "dataset_id", None)
+    identity = {
+        "git_commit": git_commit,
+        "dataset_id": dataset_id,
+        "train_ids_sha256": ids_sha256(train_ids),
+        "val_ids_sha256": ids_sha256(sample_ids(val_dataset)),
+        "config": config,
+    }
+
     model = model.to(device)
     optimizer_name = str(train_cfg.get("optimizer", "adamw")).lower()
     if optimizer_name != "adamw":
@@ -216,6 +346,9 @@ def train_model(
 
     if checkpoint_resume and last_ckpt_path.exists():
         ckpt = torch.load(last_ckpt_path, map_location=device, weights_only=False)
+        check_resume_compatible(ckpt, identity, last_ckpt_path)
+        # The initial weights are those of the first session; older checkpoints did not store them.
+        init_state_sha256 = ckpt.get("init_state_sha256")
         model.load_state_dict(ckpt["model_state_dict"])
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])
         start_epoch = int(ckpt["epoch"]) + 1
@@ -228,16 +361,33 @@ def train_model(
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
 
+    def write_status(state: str, **extra) -> None:
+        best_record = next((r for r in history if r["epoch"] == best_epoch), None)
+        _write_json(
+            output_path / "status.json",
+            {
+                "run_id": run_id,
+                "state": state,
+                "epoch": history[-1]["epoch"] if history else 0,
+                "max_epochs": max_epochs,
+                "optimizer_steps": optimizer_steps,
+                "elapsed_seconds": history[-1]["elapsed_seconds"] if history else 0.0,
+                "eta_seconds": estimate_remaining_seconds(history, max_epochs),
+                "best_epoch": best_epoch,
+                "best_val_strict_solve_rate": best_record["val_strict_solve_rate"] if best_record else None,
+                "device": str(device),
+                "updated_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+                **extra,
+            },
+        )
+
     t0 = perf_counter()
     for epoch in range(start_epoch, max_epochs + 1):
-        # Deterministic per-epoch shuffle RNG (seed + epoch) per issue #20.
-        epoch_gen = torch.Generator().manual_seed(seed + epoch)
-        train_loader = DataLoader(
-            train_dataset,
-            batch_size=batch_size,
-            shuffle=True,
-            generator=epoch_gen,
-        )
+        epoch_t0 = perf_counter()
+        # Deterministic per-epoch order (seed + epoch) per issue #20, logged as a hash of the ordered IDs.
+        order = epoch_permutation(len(train_dataset), seed, epoch)
+        order_sha256 = ids_sha256([train_ids[index] for index in order])
+        train_loader = DataLoader(train_dataset, batch_size=batch_size, sampler=order)
 
         model.train()
         epoch_losses = []
@@ -265,18 +415,6 @@ def train_model(
         val_summary = evaluate_predictions(x_val, y_val, logits_val, prob_threshold=fixed_tau)
         val_summary["val_loss"] = float(val_loss) if val_loss is not None else float("nan")
 
-        epoch_record = {
-            "epoch": epoch,
-            "optimizer_steps": optimizer_steps,
-            "train_loss": train_loss,
-            "val_loss": val_summary["val_loss"],
-            "val_strict_solve_rate": val_summary["strict_solve_rate"],
-            "val_optimal_solve_rate": val_summary["optimal_solve_rate"],
-            "val_mean_iou": val_summary["mean_iou"],
-            "val_wall_violation_rate": val_summary["wall_violation_rate"],
-        }
-        history.append(epoch_record)
-
         if is_better_checkpoint(val_summary, best_val_summary):
             best_val_summary = val_summary
             best_epoch = epoch
@@ -294,6 +432,22 @@ def train_model(
 
         _sync(device)
         elapsed_total = elapsed_prior + (perf_counter() - t0)
+        epoch_record = {
+            "epoch": epoch,
+            "optimizer_steps": optimizer_steps,
+            "train_loss": train_loss,
+            "val_loss": val_summary["val_loss"],
+            "val_strict_solve_rate": val_summary["strict_solve_rate"],
+            "val_optimal_solve_rate": val_summary["optimal_solve_rate"],
+            "val_mean_iou": val_summary["mean_iou"],
+            "val_wall_violation_rate": val_summary["wall_violation_rate"],
+            "best_epoch": best_epoch,
+            # Wall-clock seconds for this epoch (training, validation and best.pt) and for the run.
+            "epoch_seconds": round(perf_counter() - epoch_t0, 3),
+            "elapsed_seconds": round(elapsed_total, 3),
+            "order_sha256": order_sha256,
+        }
+        history.append(epoch_record)
         torch.save(
             {
                 "epoch": epoch,
@@ -304,14 +458,20 @@ def train_model(
                 "best_epoch": best_epoch,
                 "history": history,
                 "elapsed_seconds": elapsed_total,
-                "config": config,
                 "class_balance": class_balance,
+                "init_state_sha256": init_state_sha256,
+                **identity,
             },
             last_ckpt_path,
         )
+        _write_json(output_path / "history.json", history)
+        write_status("training")
+        if on_epoch_end is not None:
+            on_epoch_end(history, max_epochs)
 
     _sync(device)
     total_training_seconds = round(elapsed_prior + (perf_counter() - t0), 3)
+    write_status("evaluating")
     peak_gpu_mb = (
         round(torch.cuda.max_memory_allocated(device) / (1024 ** 2), 2)
         if device.type == "cuda"
@@ -342,16 +502,23 @@ def train_model(
     params = count_parameters(model)
     estimated_macs = estimate_conv_macs(model, input_shape=input_shape, steps=train_steps)
 
-    dataset_id = getattr(train_dataset, "dataset_id", None)
-    now_tag = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    epoch_orders = [record.get("order_sha256") for record in history]
     metadata = {
-        "run_id": run_id or f"{model_cfg.get('name', 'model')}-seed{seed}-{now_tag}",
+        "run_id": run_id,
         "timestamp_utc": datetime.now(UTC).isoformat(timespec="seconds"),
-        "git_commit": git_commit_sha(),
+        "git_commit": git_commit,
         "dataset_id": dataset_id,
         "train_samples": len(train_dataset),
         "val_samples": len(val_dataset),
         "seed": seed,
+        # Paired runs (same phase and seed) must agree on these hashes; see issue #20.
+        "hashes": {
+            "init_state_sha256": init_state_sha256,
+            "train_ids_sha256": identity["train_ids_sha256"],
+            "val_ids_sha256": identity["val_ids_sha256"],
+            # Hash of the per-epoch `order_sha256` values in history.json, in epoch order.
+            "epoch_orders_sha256": ids_sha256(epoch_orders) if all(epoch_orders) and epoch_orders else None,
+        },
         "device": str(device),
         "gpu_name": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
         "versions": {
@@ -393,8 +560,14 @@ def train_model(
         best_ckpt["git_commit"] = metadata["git_commit"]
         torch.save(best_ckpt, best_ckpt_path)
 
-    (output_path / "history.json").write_text(json.dumps(history, indent=2) + "\n", encoding="utf-8")
-    (output_path / "run_metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    _write_json(output_path / "history.json", history)
+    _write_json(output_path / "run_metadata.json", metadata)
+    write_status(
+        "finished",
+        selected_threshold=selected_tau,
+        val_strict_solve_rate_at_selected=val_at_selected["strict_solve_rate"],
+        val_mean_iou_at_selected=val_at_selected["mean_iou"],
+    )
     return metadata
 
 
@@ -413,8 +586,12 @@ def run_training_from_config(
     val_per_cell_limit: int | None = None,
     no_resume: bool = False,
     run_id: str | None = None,
+    on_epoch_end: EpochCallback | None = None,
 ) -> dict:
-    """Load a YAML config, apply optional overrides, build model/data and train."""
+    """Load a YAML config, apply optional overrides, build model/data and train.
+
+    `on_epoch_end` is passed to `train_model`, for example `LiveProgress()` from a notebook.
+    """
     config = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
     if seed is not None:
         config["seed"] = int(seed)
@@ -451,4 +628,5 @@ def run_training_from_config(
         config=config,
         output_dir=output_dir,
         run_id=run_id,
+        on_epoch_end=on_epoch_end,
     )

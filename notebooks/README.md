@@ -2,6 +2,12 @@
 
 Open [cpu_smoke.ipynb](cpu_smoke.ipynb) in Jupyter or VS Code and run all cells in order in a fresh kernel. These tools start the kernel in `notebooks/`, so the first cell moves to the repository root and puts it on the import path. In Colab, extract the [source archive](../CONTRIBUTING.md#automated-checks-and-delivery), set `ROOT` in the first cell to the extracted folder, for example `Path("/content/maze")`, and install the requirements with `!pip install -r requirements.txt` in a temporary cell that you do not commit. The smoke example calls the same synthetic timing routine as `python -m scripts.benchmark_env` with a smaller profile. It runs on CPU without downloading the maze dataset.
 
+## Training on Colab
+
+[colab_train.ipynb](colab_train.ipynb) trains one run of the issue #20 plan, identified as `phase/model/seed/attempt`. On Colab it mounts Google Drive, extracts `maze.tar.gz` from `MyDrive/recursive-reasoning-scaling/` and reads the frozen dataset from `data/wilson_v2/` there. Runs are written to `checkpoints/<run ID>/` in that folder. Locally it uses the repository root instead. The notebook's first cell lists the setup steps.
+
+Before training, the notebook prints the commit, the device and the dataset ID, and stops if the dataset is not the frozen Wilson v2. It then calls `run_training_from_config` with `on_epoch_end=LiveProgress(...)`. After each epoch, `LiveProgress` redraws the loss and validation curves in place and prints a line with the best epoch and the estimated time left. The trainer also rewrites `history.json` and `status.json`, and `LiveProgress` saves `progress.png`. After a disconnection, run all cells again with the same parameters to resume from `last.ckpt`. The trainer refuses to resume when the commit, the dataset or a setting other than `max_epochs`, the device or the data location has changed; start a new attempt instead. Each run records the hash of its initial weights and of every epoch's batch order, so paired runs can be checked against the issue #20 register. To read the saved state without training, call `show_run(RUN_DIR)`. The last cells print a results table and a row for the run register.
+
 A run notebook has three jobs.
 
 1. Locate the repository root with the example's first cell, import the entry point from `src/` and choose a committed config or a few explicit overrides.
