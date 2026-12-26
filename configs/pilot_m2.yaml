@@ -1,4 +1,5 @@
-# Issue #20 pilot config (Chebli seed 42): M2, 1,000 train / 200 val, 10 epochs.
+# Issue #20 pilot config (seed 42): M2, 1,000 train / 200 val, 10 epochs.
+# The 10-epoch budget of #20 checks stability, time and memory only: in the 1,000/200 pilots, validation strict stays near 0 at epoch 10 for M0-Compute, M1 and M2.
 seed: 42
 data:
   dataset_root: data/wilson_v2
