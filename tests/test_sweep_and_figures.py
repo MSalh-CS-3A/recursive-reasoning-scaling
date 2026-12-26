@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
 from src.data.difficulty import symmetric_difficulty
 from src.data.maze import (
@@ -17,7 +18,11 @@ from src.data.maze import (
 )
 from src.evaluation.plotting import (
     aggregate_multi_seed_sweeps,
+    format_gains_regressions_markdown,
+    format_summary_markdown,
     generate_all_report_artifacts,
+    plot_latency_frontier,
+    plot_overthinking_comparison,
     plot_qualitative_trajectory,
 )
 from src.evaluation.sweep import (
@@ -28,7 +33,7 @@ from src.models import build_model
 from src.training import seed_model_init, train_model
 
 
-def _write_mini_wilson_dataset(root: Path) -> None:
+def _write_mini_wilson_dataset(root: Path, dataset_id: str = "mini-test-id") -> None:
     """Create a tiny valid Wilson-v2-compatible dataset directory with matched_comparisons.csv."""
     root.mkdir(parents=True, exist_ok=True)
     splits_spec = {
@@ -84,11 +89,10 @@ def _write_mini_wilson_dataset(root: Path) -> None:
         all_test_rows[split_name] = rows
 
     (root / "dataset.json").write_text(
-        json.dumps({"dataset_id": "mini-test-id", "splits": meta_splits}, indent=2),
+        json.dumps({"dataset_id": dataset_id, "splits": meta_splits}, indent=2),
         encoding="utf-8",
     )
 
-    # Create a small matched_comparisons.csv joining test_id and test_ood_l.
     match_rows = [
         {
             "comparison": "vary_L_at_low_E",
@@ -134,15 +138,18 @@ def test_strategy_correlations_handles_solved_and_censored():
     assert res["correlations"]["D"]["pearson"] == pytest.approx(-1.0)
 
 
-def test_full_sweep_m0_and_m2_and_report_figures(tmp_path):
+def test_full_sweep_csv_schema_dataset_check_and_duplicate_guard(tmp_path):
     from src.data.dataset import MazeDataset
 
     data_root = tmp_path / "mini_wilson"
-    _write_mini_wilson_dataset(data_root)
+    _write_mini_wilson_dataset(data_root, dataset_id="mini-test-id")
+    wrong_root = tmp_path / "wrong_wilson"
+    _write_mini_wilson_dataset(wrong_root, dataset_id="different-dataset-id")
+
     train_ds = MazeDataset(data_root, "train")
     val_ds = MazeDataset(data_root, "validation")
 
-    sweeps_dir = tmp_path / "sweeps"
+    sweeps_dir = tmp_path / "sweeps" / "full"
     for model_name, supervision in (("m0_params", "final"), ("m2", "mean")):
         cfg = {
             "seed": 42,
@@ -163,6 +170,18 @@ def test_full_sweep_m0_and_m2_and_report_figures(tmp_path):
         run_dir = tmp_path / "runs" / model_name
         train_model(model, train_ds, val_ds, cfg, run_dir)
 
+        # Checkpoint dataset_id mismatch must raise ValueError.
+        with pytest.raises(ValueError, match="Dataset ID mismatch"):
+            evaluate_checkpoint_sweep(
+                checkpoint_path=run_dir / "best.pt",
+                dataset_root=wrong_root,
+                output_dir=tmp_path / "bad_sweep",
+                splits=("test_id",),
+                budgets=(1, 2),
+                device="cpu",
+                measure_latency=False,
+            )
+
         sweep_out = sweeps_dir / model_name
         report = evaluate_checkpoint_sweep(
             checkpoint_path=run_dir / "best.pt",
@@ -176,25 +195,72 @@ def test_full_sweep_m0_and_m2_and_report_figures(tmp_path):
             latency_repeats=2,
         )
         assert (sweep_out / "sweep_summary.json").exists()
-        assert (sweep_out / "per_example_predictions.csv").exists()
-        assert report["is_iterative"] is (model_name == "m2")
-        tau_key = f"{report['selected_threshold']:.1f}"
-        matched = report["results_by_threshold"][tau_key]["matched_contrasts"]
-        assert "vary_L_at_low_E" in matched
-        assert set(matched["vary_L_at_low_E"].keys()) == {"low", "high"}
+        csv_path = sweep_out / "per_example_predictions.csv"
+        assert csv_path.exists()
+        with csv_path.open(newline="", encoding="utf-8") as stream:
+            csv_rows = list(csv.DictReader(stream))
+        assert csv_rows
+        required_cols = {
+            "run_id",
+            "model_name",
+            "seed",
+            "split",
+            "maze_id",
+            "steps",
+            "threshold_policy",
+            "solved",
+            "iou",
+            "failure_reason",
+            "failure_flags",
+            "first_exact_success",
+        }
+        assert required_cols.issubset(csv_rows[0].keys())
+        policies = {r["threshold_policy"] for r in csv_rows}
+        assert policies == {"calibrated", "fixed_0.5"}
 
-        if model_name == "m2":
+        if model_name == "m0_params":
+            assert {r["steps"] for r in csv_rows} == {"fixed"}
+            assert {r["first_exact_success"] for r in csv_rows} == {"NA"}
+        else:
+            assert {r["steps"] for r in csv_rows} == {"1", "2", "4"}
             x0, y0, _ = val_ds[0]
             fig_path = plot_qualitative_trajectory(
                 model, x0, y0, budgets=(1, 2, 4), prob_threshold=0.5, output_path=tmp_path / "traj.png"
             )
             assert fig_path.exists() and fig_path.stat().st_size > 0
 
+        assert report["is_iterative"] is (model_name == "m2")
+        matched = report["results_by_policy"]["calibrated"]["matched_contrasts"]
+        assert "vary_L_at_low_E" in matched
+        assert set(matched["vary_L_at_low_E"].keys()) == {"low", "high"}
+
+    # Duplicate (model, seed) must raise ValueError instead of inflating seed count.
+    m2_sweep = sweeps_dir / "m2" / "sweep_summary.json"
+    with pytest.raises(ValueError, match="Duplicate"):
+        aggregate_multi_seed_sweeps([m2_sweep, m2_sweep])
+
     report_dir = tmp_path / "report"
-    agg = generate_all_report_artifacts(sweeps_dir, report_dir, train_iterations=2)
+    agg = generate_all_report_artifacts(
+        sweeps_dir=tmp_path / "sweeps",
+        phase="full",
+        output_dir=report_dir,
+        train_iterations=2,
+    )
     assert set(agg.keys()) == {"m0_params", "m2"}
     assert (report_dir / "multi_seed_summary.json").exists()
-    assert (report_dir / "summary_tables.md").exists()
+    tables_md = (report_dir / "summary_tables.md").read_text(encoding="utf-8")
+    assert "Gains vs 2" in tables_md
+    assert "Regressions vs 2" in tables_md
+    assert "| `m2` | " in tables_md and "| 42 |" in tables_md
     assert (report_dir / "scaling_curves.png").exists()
+    assert (report_dir / "overthinking_comparison.png").exists()
     assert (report_dir / "compute_frontier_test_id.png").exists()
-    assert len(aggregate_multi_seed_sweeps([sweeps_dir / "m2" / "sweep_summary.json"])) == 1
+    assert (report_dir / "latency_frontier_test_id.png").exists()
+
+    # Verify direct plotting helpers and markdown formatting.
+    lat_fig = plot_latency_frontier(agg, tmp_path / "lat_check.png", split_name="test_id")
+    ot_fig = plot_overthinking_comparison(agg, tmp_path / "ot_check.png", train_iterations=2, target_budget=4)
+    assert lat_fig.exists() and ot_fig.exists()
+    assert "42" in format_summary_markdown(agg, target_budget=2)
+    assert "Gains vs 2" in format_gains_regressions_markdown(agg, train_iterations=2)
+    assert torch.isfinite(torch.tensor(agg["m2"]["splits"]["test_id"]["by_budget"]["2"]["strict_solve_rate"]["mean"]))

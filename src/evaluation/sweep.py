@@ -2,11 +2,16 @@
 
 Implements the evaluation sweep specified in docs/LOSS_AND_EVALUATION.md,
 docs/MODEL_INTERFACE.md, docs/DATASET_PROTOCOL_V2.md, and issue #20:
-- Evaluates M0 once per batch; evaluates M1/M2 in a single max-budget forward pass
-  for exact integer first-success (1..T_max) and sparse reported budgets [1,2,4,8,16,32,64].
-- Reports scaling gain S(t) - S(T_train), step-to-step and T_train-anchored overthinking,
+- Verifies checkpoint `dataset_id` against the loaded Wilson v2 dataset.
+- Runs one forward pass per split (max budget for M1/M2, single pass for M0)
+  and evaluates both the frozen calibrated threshold and the fixed 0.5 reference.
+- Reports exact integer first-success (1..T_max), sparse reported budgets [1..64],
+  scaling gain S(t) - S(T_train), step-to-step and T_train-anchored gains/regressions,
   per-difficulty-cell metrics, exact-matched contrast curves (matched_comparisons.csv),
-  and correlations of first-success iteration with L, E_min, E_sg, E_gs, E_bi, half_L, D.
+  and correlations of first-success with L, E_min, E_sg, E_gs, E_bi, half_L, D.
+- Exports joinable per-example CSV rows (issue #20 §6) with `run_id`, `seed`,
+  `threshold_policy`, `steps` (`fixed` for M0), `solved`, `iou`, `failure_reason`,
+  and `failure_flags`.
 - Benchmarks latency and peak GPU memory separately at each budget (warmup + sync).
 """
 
@@ -40,16 +45,6 @@ from src.models import (
 )
 from src.revision import git_commit_sha
 
-
-def _resolve_device(requested: str = "auto") -> torch.device:
-    if requested == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if requested == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
-    if requested not in {"cpu", "cuda"}:
-        raise ValueError(f"Unsupported device: {requested}")
-    return torch.device(requested)
-
 DEFAULT_TEST_SPLITS: tuple[str, ...] = (
     "test_id",
     "test_ood_l",
@@ -60,6 +55,16 @@ DEFAULT_TEST_SPLITS: tuple[str, ...] = (
 )
 DEFAULT_BUDGETS: tuple[int, ...] = (1, 2, 4, 8, 16, 32, 64)
 STRATEGY_DESCRIPTORS: tuple[str, ...] = ("L", "E_min", "E_sg", "E_gs", "E_bi", "half_L", "D")
+
+
+def _resolve_device(requested: str = "auto") -> torch.device:
+    if requested == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if requested == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
+    if requested not in {"cpu", "cuda"}:
+        raise ValueError(f"Unsupported device: {requested}")
+    return torch.device(requested)
 
 
 def _sync(device: torch.device) -> None:
@@ -109,10 +114,30 @@ def load_frozen_checkpoint(
     return model, ckpt
 
 
+def _infer_run_id(checkpoint_path: Path, ckpt: dict) -> str:
+    if ckpt.get("run_id"):
+        return str(ckpt["run_id"])
+    meta_path = checkpoint_path.parent / "run_metadata.json"
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta.get("run_id"):
+                return str(meta["run_id"])
+        except (OSError, json.JSONDecodeError):
+            pass
+    model_name = ckpt.get("config", {}).get("model", {}).get("name", "model")
+    seed = ckpt.get("config", {}).get("seed", "unknown")
+    return f"{model_name}-seed{seed}"
+
+
 def compute_strategy_correlations(per_example_rows: Sequence[dict]) -> dict:
     """Relate exact first-success iteration to algorithmic difficulty descriptors."""
     total = len(per_example_rows)
-    solved_rows = [r for r in per_example_rows if r.get("first_exact_success") is not None]
+    solved_rows = [
+        r
+        for r in per_example_rows
+        if r.get("first_exact_success") is not None and r.get("first_exact_success") != "NA"
+    ]
     n_solved = len(solved_rows)
     n_censored = total - n_solved
 
@@ -147,7 +172,7 @@ def compute_strategy_correlations(per_example_rows: Sequence[dict]) -> dict:
 def evaluate_matched_contrasts(
     per_example_by_key: dict[tuple[str, str], dict],
     matched_csv_path: Path | str,
-    budgets: Sequence[int],
+    budgets: Sequence[int | str],
 ) -> dict:
     """Compute solve-rate and IoU curves on the pre-frozen exact-matched contrasts."""
     path = Path(matched_csv_path)
@@ -166,7 +191,7 @@ def evaluate_matched_contrasts(
     for (comparison, level), records in sorted(grouped.items()):
         level_entry: dict = {"n": len(records), "by_budget": {}}
         for budget in budgets:
-            b_key = str(int(budget))
+            b_key = str(budget)
             strict_vals = [rec["strict_by_budget"][b_key] for rec in records if b_key in rec["strict_by_budget"]]
             iou_vals = [rec["iou_by_budget"][b_key] for rec in records if b_key in rec["iou_by_budget"]]
             if strict_vals:
@@ -234,30 +259,21 @@ def benchmark_inference_latency(
 
 
 @torch.no_grad()
-def _evaluate_split_for_threshold(
+def _run_split_forward(
     model: torch.nn.Module,
     dataset: MazeDataset,
-    split_name: str,
     device: torch.device,
     is_iterative: bool,
-    budgets: Sequence[int],
-    train_iterations: int | None,
-    prob_threshold: float,
+    max_budget: int,
     batch_size: int,
-) -> tuple[dict, list[dict]]:
-    """Evaluate one frozen dataset split at one probability threshold."""
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, list[dict]]:
+    """Run one forward pass over a split so multiple threshold policies reuse logits."""
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
-    logit_tau = prob_to_logit(prob_threshold)
-    max_budget = max(budgets) if is_iterative else 1
-
     xs_all, ys_all, seq_all = [], [], []
     meta_rows: list[dict] = []
     for x, y, meta in loader:
         x_dev = x.to(device)
-        if is_iterative:
-            out = model(x_dev, steps=max_budget, return_all=True).cpu()
-        else:
-            out = model(x_dev).cpu()
+        out = model(x_dev, steps=max_budget, return_all=True).cpu() if is_iterative else model(x_dev).cpu()
         xs_all.append(x)
         ys_all.append(y)
         seq_all.append(out)
@@ -267,12 +283,31 @@ def _evaluate_split_for_threshold(
             row = {k: (v[idx].item() if hasattr(v[idx], "item") else v[idx]) for k, v in meta.items()}
             meta_rows.append(row)
 
-    x_cat = torch.cat(xs_all, dim=0)
-    y_cat = torch.cat(ys_all, dim=0)
-    out_cat = torch.cat(seq_all, dim=0)
-    opt_lengths = [int(r["L"]) for r in meta_rows]
+    return torch.cat(xs_all, dim=0), torch.cat(ys_all, dim=0), torch.cat(seq_all, dim=0), meta_rows
 
-    per_example_rows: list[dict] = []
+
+def _evaluate_cached_split(
+    x_cat: torch.Tensor,
+    y_cat: torch.Tensor,
+    out_cat: torch.Tensor,
+    meta_rows: Sequence[dict],
+    split_name: str,
+    is_iterative: bool,
+    budgets: Sequence[int],
+    train_iterations: int | None,
+    prob_threshold: float,
+    threshold_policy: str,
+    run_id: str,
+    model_name: str,
+    seed: int | None,
+) -> tuple[dict, list[dict], list[dict]]:
+    """Evaluate cached logits at one threshold policy and build long-format CSV rows."""
+    logit_tau = prob_to_logit(prob_threshold)
+    opt_lengths = [int(r["L"]) for r in meta_rows]
+    max_budget = max(budgets) if is_iterative else 1
+
+    per_example_summary_rows: list[dict] = []
+    csv_rows: list[dict] = []
 
     if not is_iterative:
         summary, records = evaluate_batch(
@@ -280,27 +315,51 @@ def _evaluate_split_for_threshold(
         )
         per_cell = _aggregate_by_cell(meta_rows, records)
         for meta_row, rec in zip(meta_rows, records, strict=True):
-            per_example_rows.append({
+            desc = {k: int(meta_row[k]) for k in STRATEGY_DESCRIPTORS if k in meta_row}
+            per_example_summary_rows.append({
                 "split": split_name,
                 "id": str(meta_row["id"]),
                 "size": int(meta_row["size"]),
                 "difficulty_cell": str(meta_row["difficulty_cell"]),
-                **{k: int(meta_row[k]) for k in STRATEGY_DESCRIPTORS if k in meta_row},
-                "first_exact_success": 1 if rec["strict_valid"] else None,
-                "strict_by_budget": {"1": int(rec["strict_valid"])},
-                "iou_by_budget": {"1": float(rec["iou"])},
+                **desc,
+                "first_exact_success": "NA",
+                "strict_by_budget": {"fixed": int(rec["strict_valid"])},
+                "iou_by_budget": {"fixed": float(rec["iou"])},
             })
-        return {
-            "split": split_name,
-            "n": len(meta_rows),
-            "is_iterative": False,
-            "probability_threshold": prob_threshold,
-            "summary": summary,
-            "by_cell": per_cell,
-        }, per_example_rows
+            csv_rows.append({
+                "run_id": run_id,
+                "model_name": model_name,
+                "seed": seed,
+                "split": split_name,
+                "maze_id": str(meta_row["id"]),
+                "size": int(meta_row["size"]),
+                "difficulty_cell": str(meta_row["difficulty_cell"]),
+                **desc,
+                "steps": "fixed",
+                "threshold_policy": threshold_policy,
+                "probability_threshold": prob_threshold,
+                "solved": int(rec["strict_valid"]),
+                "optimal": int(rec["optimal"]),
+                "iou": round(float(rec["iou"]), 6),
+                "failure_reason": rec["failure_reason"] or "",
+                "failure_flags": ";".join(rec["failure_flags"]),
+                "first_exact_success": "NA",
+            })
+        return (
+            {
+                "split": split_name,
+                "n": len(meta_rows),
+                "is_iterative": False,
+                "threshold_policy": threshold_policy,
+                "probability_threshold": prob_threshold,
+                "summary": summary,
+                "by_cell": per_cell,
+            },
+            per_example_summary_rows,
+            csv_rows,
+        )
 
-    # Iterative model: one max_budget pass yields BOTH exact integer 1..max_budget
-    # first-success AND sparse budget curves via select_iterations.
+    # Iterative model: exact integer 1..max_budget first-success + sparse reported budgets.
     n_samples = x_cat.shape[0]
     first_exact_success: list[int | None] = [None] * n_samples
     x_np = x_cat.numpy()
@@ -327,7 +386,6 @@ def _evaluate_split_for_threshold(
         train_iterations=anchor,
     )
 
-    # Compute scaling gain S(t) - S(T_train) in percentage points.
     scaling_gain_pp: dict[str, float] = {}
     if anchor is not None:
         base_rate = next(
@@ -338,48 +396,78 @@ def _evaluate_split_for_threshold(
             if t_val >= anchor:
                 scaling_gain_pp[str(t_val)] = round((step["strict_solve_rate"] - base_rate) * 100.0, 3)
 
-    # Collect per-example strict & IoU at each reported budget + per-cell summary at max budget & anchor.
     strict_per_budget: dict[str, list[int]] = {}
     iou_per_budget: dict[str, list[float]] = {}
     by_cell_by_budget: dict[str, dict] = {}
+    records_by_budget: dict[int, list[dict]] = {}
     for b_idx, budget in enumerate(budgets):
-        b_key = str(int(budget))
+        b_int = int(budget)
+        b_key = str(b_int)
         _, b_records = evaluate_batch(
             x_cat, y_cat, selected_seq[:, b_idx], logit_threshold=logit_tau, optimal_lengths=opt_lengths
         )
+        records_by_budget[b_int] = b_records
         strict_per_budget[b_key] = [int(r["strict_valid"]) for r in b_records]
         iou_per_budget[b_key] = [float(r["iou"]) for r in b_records]
         by_cell_by_budget[b_key] = _aggregate_by_cell(meta_rows, b_records)
 
     for i, meta_row in enumerate(meta_rows):
-        per_example_rows.append({
+        desc = {k: int(meta_row[k]) for k in STRATEGY_DESCRIPTORS if k in meta_row}
+        per_example_summary_rows.append({
             "split": split_name,
             "id": str(meta_row["id"]),
             "size": int(meta_row["size"]),
             "difficulty_cell": str(meta_row["difficulty_cell"]),
-            **{k: int(meta_row[k]) for k in STRATEGY_DESCRIPTORS if k in meta_row},
+            **desc,
             "first_exact_success": first_exact_success[i],
             "strict_by_budget": {str(int(b)): strict_per_budget[str(int(b))][i] for b in budgets},
             "iou_by_budget": {str(int(b)): iou_per_budget[str(int(b))][i] for b in budgets},
         })
+        for budget in budgets:
+            b_int = int(budget)
+            rec = records_by_budget[b_int][i]
+            csv_rows.append({
+                "run_id": run_id,
+                "model_name": model_name,
+                "seed": seed,
+                "split": split_name,
+                "maze_id": str(meta_row["id"]),
+                "size": int(meta_row["size"]),
+                "difficulty_cell": str(meta_row["difficulty_cell"]),
+                **desc,
+                "steps": b_int,
+                "threshold_policy": threshold_policy,
+                "probability_threshold": prob_threshold,
+                "solved": int(rec["strict_valid"]),
+                "optimal": int(rec["optimal"]),
+                "iou": round(float(rec["iou"]), 6),
+                "failure_reason": rec["failure_reason"] or "",
+                "failure_flags": ";".join(rec["failure_flags"]),
+                "first_exact_success": "" if first_exact_success[i] is None else first_exact_success[i],
+            })
 
-    strategy = compute_strategy_correlations(per_example_rows)
-    return {
-        "split": split_name,
-        "n": n_samples,
-        "is_iterative": True,
-        "probability_threshold": prob_threshold,
-        "budgets": [int(b) for b in budgets],
-        "train_iterations": anchor,
-        "per_step": iter_report["per_step"],
-        "scaling_gain_pp_from_train": scaling_gain_pp,
-        "transitions": iter_report["transitions"],
-        "overthinking_from_train": iter_report.get("overthinking_from_train"),
-        "ever_strict_rate_on_budgets": iter_report["ever_strict_rate"],
-        "final_strict_rate": iter_report["final_strict_rate"],
-        "exact_first_success_strategy": strategy,
-        "by_cell_by_budget": by_cell_by_budget,
-    }, per_example_rows
+    strategy = compute_strategy_correlations(per_example_summary_rows)
+    return (
+        {
+            "split": split_name,
+            "n": n_samples,
+            "is_iterative": True,
+            "threshold_policy": threshold_policy,
+            "probability_threshold": prob_threshold,
+            "budgets": [int(b) for b in budgets],
+            "train_iterations": anchor,
+            "per_step": iter_report["per_step"],
+            "scaling_gain_pp_from_train": scaling_gain_pp,
+            "transitions": iter_report["transitions"],
+            "overthinking_from_train": iter_report.get("overthinking_from_train"),
+            "ever_strict_rate_oracle": iter_report["ever_strict_rate"],
+            "final_strict_rate": iter_report["final_strict_rate"],
+            "exact_first_success_strategy": strategy,
+            "by_cell_by_budget": by_cell_by_budget,
+        },
+        per_example_summary_rows,
+        csv_rows,
+    )
 
 
 def _aggregate_by_cell(meta_rows: Sequence[dict], records: Sequence[dict]) -> dict[str, dict]:
@@ -413,9 +501,13 @@ def evaluate_checkpoint_sweep(
     measure_latency: bool = True,
 ) -> dict:
     """Run the full frozen-checkpoint ID/OOD inference scaling sweep and export results."""
+    ckpt_file = Path(checkpoint_path)
     dev = _resolve_device(device)
-    model, ckpt = load_frozen_checkpoint(checkpoint_path, dev)
+    model, ckpt = load_frozen_checkpoint(ckpt_file, dev)
     config = ckpt["config"]
+    model_name = str(config.get("model", {}).get("name", "model"))
+    seed = config.get("seed")
+    run_id = _infer_run_id(ckpt_file, ckpt)
     train_iterations = config.get("model", {}).get("train_iterations")
     train_iterations = None if train_iterations is None else int(train_iterations)
 
@@ -424,58 +516,91 @@ def evaluate_checkpoint_sweep(
 
     selected_tau = float(ckpt.get("selected_threshold", 0.5))
     if thresholds is None:
-        eval_thresholds = [selected_tau] if abs(selected_tau - 0.5) < 1e-9 else [selected_tau, 0.5]
+        eval_policies: list[tuple[str, float]] = [("calibrated", selected_tau), ("fixed_0.5", 0.5)]
     else:
-        eval_thresholds = [float(t) for t in thresholds]
+        eval_policies = [(f"tau_{float(t):.1f}", float(t)) for t in thresholds]
 
     root = Path(dataset_root)
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
-    active_budgets = [int(b) for b in budgets] if is_iterative else [1]
-    results_by_threshold: dict[str, dict] = {}
+    active_budgets = [int(b) for b in budgets] if is_iterative else []
+    contrast_budgets: list[int | str] = list(active_budgets) if is_iterative else ["fixed"]
+    max_budget = max(active_budgets) if is_iterative else 1
+
+    # Load splits once, verify dataset_id against checkpoint, and cache forward logits.
+    ckpt_dataset_id = ckpt.get("dataset_id")
+    dataset_id_verified: str | None = None
+    cached_splits: dict[str, tuple[torch.Tensor, torch.Tensor, torch.Tensor, list[dict]]] = {}
     grid_sizes_seen: set[int] = set()
 
-    for tau in eval_thresholds:
-        tau_key = f"{tau:.1f}"
+    for split_name in splits:
+        ds = MazeDataset(root, split=split_name, per_cell_limit=per_cell_limit)
+        if ckpt_dataset_id is not None and ds.dataset_id is not None and ckpt_dataset_id != ds.dataset_id:
+            raise ValueError(
+                f"Dataset ID mismatch for split '{split_name}': checkpoint trained on "
+                f"{ckpt_dataset_id}, but {root} has {ds.dataset_id}"
+            )
+        dataset_id_verified = ds.dataset_id
+        grid_sizes_seen.add(int(ds[0][0].shape[-1]))
+        cached_splits[split_name] = _run_split_forward(
+            model=model,
+            dataset=ds,
+            device=dev,
+            is_iterative=is_iterative,
+            max_budget=max_budget,
+            batch_size=batch_size,
+        )
+
+    results_by_policy: dict[str, dict] = {}
+    results_by_threshold: dict[str, dict] = {}
+    all_csv_rows: list[dict] = []
+
+    for policy_name, tau in eval_policies:
         split_reports: dict[str, dict] = {}
         all_example_rows: list[dict] = []
         by_key: dict[tuple[str, str], dict] = {}
 
         for split_name in splits:
-            ds = MazeDataset(root, split=split_name, per_cell_limit=per_cell_limit)
-            grid_sizes_seen.add(int(ds[0][0].shape[-1]))
-            split_report, example_rows = _evaluate_split_for_threshold(
-                model=model,
-                dataset=ds,
+            x_cat, y_cat, out_cat, meta_rows = cached_splits[split_name]
+            split_report, example_rows, csv_rows = _evaluate_cached_split(
+                x_cat=x_cat,
+                y_cat=y_cat,
+                out_cat=out_cat,
+                meta_rows=meta_rows,
                 split_name=split_name,
-                device=dev,
                 is_iterative=is_iterative,
                 budgets=active_budgets,
                 train_iterations=train_iterations,
                 prob_threshold=tau,
-                batch_size=batch_size,
+                threshold_policy=policy_name,
+                run_id=run_id,
+                model_name=model_name,
+                seed=seed,
             )
             split_reports[split_name] = split_report
             all_example_rows.extend(example_rows)
+            all_csv_rows.extend(csv_rows)
             for row in example_rows:
                 by_key[(row["split"], row["id"])] = row
 
         matched = evaluate_matched_contrasts(
-            by_key, root / "matched_comparisons.csv", budgets=active_budgets
+            by_key, root / "matched_comparisons.csv", budgets=contrast_budgets
         )
         overall_strategy = compute_strategy_correlations(all_example_rows) if is_iterative else None
 
-        results_by_threshold[tau_key] = {
+        policy_entry = {
+            "threshold_policy": policy_name,
             "probability_threshold": tau,
-            "is_selected_threshold": abs(tau - selected_tau) < 1e-9,
+            "is_selected_threshold": policy_name == "calibrated" or abs(tau - selected_tau) < 1e-9,
             "splits": split_reports,
             "matched_contrasts": matched,
             "overall_strategy_correlations": overall_strategy,
         }
+        results_by_policy[policy_name] = policy_entry
+        results_by_threshold[f"{tau:.1f}"] = policy_entry
 
-        if abs(tau - selected_tau) < 1e-9:
-            _write_per_example_csv(out_path / "per_example_predictions.csv", all_example_rows, active_budgets)
+    _write_per_example_csv(out_path / "per_example_predictions.csv", all_csv_rows)
 
     latency_records: list[dict] = []
     if measure_latency:
@@ -496,21 +621,23 @@ def evaluate_checkpoint_sweep(
     full_report = {
         "timestamp_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         "git_commit": git_commit_sha(),
-        "checkpoint": str(checkpoint_path),
+        "run_id": run_id,
+        "checkpoint": str(ckpt_file),
         "checkpoint_git_commit": ckpt.get("git_commit"),
-        "dataset_id": ckpt.get("dataset_id"),
-        "model_name": config.get("model", {}).get("name"),
+        "dataset_id": dataset_id_verified or ckpt_dataset_id,
+        "model_name": model_name,
         # Full training config, so variants of one model family can be told apart.
         "config": config,
         "supervision": config.get("training", {}).get("supervision", "final"),
-        "seed": config.get("seed"),
+        "seed": seed,
         "params": count_parameters(model),
         "is_iterative": is_iterative,
         "train_iterations": train_iterations,
         "selected_threshold": selected_tau,
         "device": str(dev),
         "gpu_name": torch.cuda.get_device_name(dev) if dev.type == "cuda" else None,
-        "evaluated_budgets": active_budgets,
+        "evaluated_budgets": active_budgets if is_iterative else ["fixed"],
+        "results_by_policy": results_by_policy,
         "results_by_threshold": results_by_threshold,
         "latency_benchmarks": latency_records,
     }
@@ -518,33 +645,29 @@ def evaluate_checkpoint_sweep(
     return full_report
 
 
-def _write_per_example_csv(path: Path, rows: Sequence[dict], budgets: Sequence[int]) -> None:
+def _write_per_example_csv(path: Path, rows: Sequence[dict]) -> None:
     if not rows:
         return
     fieldnames = [
+        "run_id",
+        "model_name",
+        "seed",
         "split",
-        "id",
+        "maze_id",
         "size",
         "difficulty_cell",
         *STRATEGY_DESCRIPTORS,
+        "steps",
+        "threshold_policy",
+        "probability_threshold",
+        "solved",
+        "optimal",
+        "iou",
+        "failure_reason",
+        "failure_flags",
         "first_exact_success",
-        *[f"strict_t{b}" for b in budgets],
-        *[f"iou_t{b}" for b in budgets],
     ]
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=fieldnames)
         writer.writeheader()
-        for row in rows:
-            flat = {
-                "split": row["split"],
-                "id": row["id"],
-                "size": row["size"],
-                "difficulty_cell": row["difficulty_cell"],
-                **{k: row.get(k) for k in STRATEGY_DESCRIPTORS},
-                "first_exact_success": row["first_exact_success"],
-            }
-            for b in budgets:
-                b_key = str(int(b))
-                flat[f"strict_t{b}"] = row["strict_by_budget"].get(b_key)
-                flat[f"iou_t{b}"] = round(float(row["iou_by_budget"][b_key]), 6) if b_key in row["iou_by_budget"] else None
-            writer.writerow(flat)
+        writer.writerows(rows)
