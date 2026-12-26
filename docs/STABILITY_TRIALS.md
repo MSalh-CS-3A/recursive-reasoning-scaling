@@ -61,4 +61,32 @@ On a T4, a full run takes about 3–4 minutes for the standard objective. The pr
 
 ## Results
 
-__RESULTS__
+### CPU pilots of the M1 variants (exploratory)
+
+Settings: seed 42, balanced 1,000 train / 200 validation mazes, 50 epochs, CPU with 6 threads, code of `3746d91`. Each checkpoint was evaluated with the sweep on all 1,000 validation mazes and on `test_ood_l`, at its calibrated threshold.
+
+| Variant | Training time | Val T = 8 | Val T = 16 | Val T = 64 | OOD-L T = 8 | OOD-L best (T) |
+|---|---:|---:|---:|---:|---:|---:|
+| `m1_ref` | 209 s | 0.666 | 0.015 | 0.000 | 0.059 | 0.059 (8) |
+| `m1_rms` | 246 s | 0.743 | 0.098 | 0.000 | 0.080 | 0.080 (8) |
+| `m1_gru` | 308 s | 0.115 | 0.105 | 0.010 | 0.001 | 0.004 (16) |
+| `m1_ref_prog` | 454 s | 0.695 | 0.176 | 0.000 | 0.034 | 0.034 (8) |
+| `m1_rms_prog` | 400 s | 0.779 | 0.099 | 0.000 | 0.083 | 0.083 (8) |
+| `m1_gru_prog` | 530 s | 0.219 | 0.196 | 0.035 | 0.000 | 0.003 (16) |
+
+- **No variant passes the stability criterion.** Every one loses most of its solved mazes by T = 16.
+- **Bounding the state stops the explosion but not the collapse.** With `rms` or `gru`, the readout is still correct only near the training budget.
+- **RMS normalization helps at T = 8:** `+0.08` on validation, and `+0.11` with the progressive loss.
+- **The progressive loss with T_train = 8 helps only a little at T = 16:** 0.176 against 0.015 for `ref`.
+- **The GRU learns slowly at this data size but degrades the least:** 0.035 at T = 64 with the progressive loss. It must be judged on 10,000 mazes.
+- **These pilots use a tenth of the data.** The full T4 runs decide.
+
+### Candidates for a second round (not implemented)
+
+In every variant above, the model never runs more than 8 steps during training. The progressive loss only redraws the step count within those 8 steps. Bansal et al. trained their maze models with many more iterations than the paths need. Two candidates follow:
+
+- **A longer training horizon:** the progressive loss, or a random T, up to 16–32 steps, with the inference budgets unchanged. Training compute then differs from M0-Compute, which the report must state.
+- **A hold term:** after the supervised steps, run up to 8 more steps and require the readout to stay correct.
+
+Full runs on T4: pending.
+
