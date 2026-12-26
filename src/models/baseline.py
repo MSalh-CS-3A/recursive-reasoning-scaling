@@ -88,6 +88,15 @@ class FeedforwardMazeCNN(nn.Module):
         )
         self.head = nn.Conv2d(hidden_channels, 1, kernel_size=1)
 
+    def block_logits(self, x: torch.Tensor) -> torch.Tensor:
+        """Read the same head after each untied block for training [B, depth, 1, H, W]."""
+        h = self.stem(x)
+        outputs = []
+        for block in self.blocks:
+            h = block(h, x)
+            outputs.append(self.head(h))
+        return torch.stack(outputs, dim=1)
+
     def forward(
         self,
         x: torch.Tensor,
@@ -155,7 +164,7 @@ def estimate_conv_macs(
 def build_model(model_cfg: dict) -> nn.Module:
     """Factory for project models from YAML config."""
     name = str(model_cfg.get("name", "cnn_baseline")).lower()
-    if name in {"cnn_baseline", "m0", "m0_param", "m0_params", "m0_compute"}:
+    if name in {"cnn_baseline", "m0", "m0_param", "m0_params", "m0_compute", "m0_ds"}:
         default_channels = 22 if name in {"m0_param", "m0_params"} else 64
         default_blocks = int(model_cfg.get("train_iterations", 8))
         return FeedforwardMazeCNN(
