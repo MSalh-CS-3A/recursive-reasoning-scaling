@@ -1,0 +1,27 @@
+# Two-state CNN. Pilot and full profiles have different widths and learning rates.
+seed: 42
+data:
+  dataset_root: data/wilson_v2
+  grid_size: 15
+  train_per_cell_limit: null
+  validation_per_cell_limit: null
+model:
+  name: m3_ungated
+  hidden_channels: 64
+  train_iterations: 8
+loss:
+  name: weighted_free_wall_bce
+  lambda_wall: 0.2
+training:
+  optimizer: adamw
+  learning_rate: 0.001
+  weight_decay: 0.01
+  batch_size: 64
+  max_epochs: 50
+  supervision: mean
+compute:
+  device: auto
+  checkpoint_resume: true
+evaluation:
+  iterations: [1, 2, 4, 8, 16, 32, 64]
+  probability_threshold: 0.5

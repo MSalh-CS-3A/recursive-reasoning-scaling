@@ -175,6 +175,15 @@ def build_model(model_cfg: dict) -> nn.Module:
             block_layers=int(model_cfg.get("recurrent_block_layers", 2)),
             reinject_input=bool(model_cfg.get("reinject_input", True)),
         )
+    if name in {"m3", "m3_ungated"}:
+        from src.models.memory import MemoryCNN
+
+        return MemoryCNN(
+            in_channels=int(model_cfg.get("in_channels", 3)),
+            hidden_channels=int(model_cfg.get("hidden_channels", 64)),
+            default_steps=int(model_cfg.get("train_iterations", 8)),
+            gated=name == "m3",
+        )
     if name in {"m1", "m2", "recurrent_cnn", "recurrent_maze_cnn"}:
         from src.models.recurrent import RecurrentMazeCNN
 
