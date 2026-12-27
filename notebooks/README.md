@@ -56,3 +56,15 @@ attempt to resume interrupted runs. Use a new attempt after changing settings or
 The ZIP contains scores.csv for raw predictions, readouts.csv for both selection
 rules, a Markdown summary, run metadata, histories and per-example raw scores.
 See the [pilot report](../reports/m3_pilot/README.md) for definitions and limitations.
+
+## Phase 2 on Kaggle
+
+[phase2_kaggle.ipynb](phase2_kaggle.ipynb) continues the trained M2 and ungated M3 for
+50 epochs, with and without a detached prefix of up to 24 steps
+([module](../src/training/horizon.py)). Attach one private Kaggle dataset that holds
+three folders side by side: `maze/` (this source tree), `wilson_v2/` (the frozen data)
+and `phase1/<model>/<seed>/best.pt` (phase 1 checkpoints). Select the T4 x2 accelerator
+and use Save & Run All. A seed without a phase 1 checkpoint is trained from its
+`configs/exp_*.yaml` file first. Results are in `/kaggle/working/phase2-results.zip`.
+
+Outside Kaggle the notebook runs a two-epoch CPU smoke check and writes to `outputs/`.
