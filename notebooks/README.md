@@ -19,3 +19,15 @@ Implement models in `src/models/` and training in `src/training/`. Put data prep
 The architecture definition lives in `src/models/`. To resume a run, pass its checkpoint path to the imported training function. Keep weights under `checkpoints/<run_id>/` or on persistent external storage. Avoid embedding tensors or checkpoint bytes in the notebook.
 
 Keep committed code cells valid Python. Move definitions, loops, comprehensions, PyTorch operations and optimizer calls into `src/`. Keep package installation, shell commands and credentials out of committed notebooks. Clear outputs and execution counts before committing. Run `python -m pytest -q tests/test_notebooks.py` from the root to check the cells and run the smoke notebook.
+
+## M0 block supervision experiment
+
+[M0_DS_Wilson_v2.ipynb](M0_DS_Wilson_v2.ipynb) runs an exploratory comparison from issue #20. The local default is a CPU-sized smoke check. Colab defaults to the full paired M0-DS and M0-Compute runs with seed 42. Set `GROUP` to `"solo"` for M0-DS alone or `"trio"` to add M2. Use a fresh kernel. Keep the same profile, seed and attempt to resume.
+
+Use the same Drive project folder and frozen dataset as above. For this experiment generate a separate source archive from the commit containing the notebook and its modules. Run the following command at the repository root and upload the resulting file to `MyDrive/recursive-reasoning-scaling/`.
+
+```bash
+git archive --format=tar.gz --prefix=maze/ -o ../maze-m0ds.tar.gz HEAD README.md AGENTS.md CONTRIBUTING.md requirements*.txt docs src scripts tests notebooks configs papers/README.md
+```
+
+The launcher calls `src.training.m0_comparison` and exports a ZIP under `checkpoints/m0-comparison/`. Keep the weights and resume state in their original run directories. Treat Wilson v2 scores as development measurements.
