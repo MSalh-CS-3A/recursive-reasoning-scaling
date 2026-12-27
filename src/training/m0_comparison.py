@@ -7,6 +7,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from src.evaluation.plotting import aggregate_multi_seed_sweeps, format_summary_markdown
+from src.evaluation.retention import retention_table
 from src.evaluation.sweep import evaluate_checkpoint_sweep
 from src.training.ablation import check_supervision_pair
 from src.training.progress import LiveProgress, format_run_summary
@@ -60,19 +61,27 @@ def train_comparison(
 
 def evaluate_comparison(
     paths: Sequence[Path], data: Path, archive: Path, *, device: str = "auto", smoke: bool = False,
+    budgets: Sequence[int] = (8, 16), compare_confidence: bool = False,
 ) -> str:
     """Score frozen checkpoints at both thresholds and export only the requested runs."""
+    if 8 not in budgets:
+        raise ValueError("Include the training anchor at eight steps")
+    dev = "dev_memory" if compare_confidence else "dev"
+    readouts = []
     summaries = []
     rows = []
     for path in paths:
         print(f"Evaluating {path}")
         sweep = evaluate_checkpoint_sweep(
-            path / "best.pt", data, path / "dev", budgets=(8, 16), device=device,
-            per_cell_limit=1 if smoke else None, measure_latency=not smoke,
+            path / "best.pt", data, path / dev, budgets=budgets, device=device,
+            per_cell_limit=1 if smoke else None, measure_latency=not smoke, compare_confidence=compare_confidence,
         )
-        summaries.append(path / "dev/sweep_summary.json")
+        summaries.append(path / dev / "sweep_summary.json")
         for policy, result in sweep["results_by_policy"].items():
             for split, report in result["splits"].items():
+                for item in report.get("readout_comparison", []):
+                    readouts.append(dict(model=sweep["model_name"], seed=sweep["seed"], policy=policy,
+                                         split=split, **item))
                 steps = report["per_step"] if report["is_iterative"] else [report["summary"]]
                 for step in steps:
                     rows.append((sweep["model_name"], sweep["seed"], policy, result["probability_threshold"],
@@ -80,6 +89,16 @@ def evaluate_comparison(
                                  step["strict_solve_rate"], step["mean_iou"]))
     table = format_summary_markdown(aggregate_multi_seed_sweeps(summaries))
     summary = ("**Smoke check only**" if smoke else "**Wilson v2 development**") + " · calibrated · T=8\n\n" + table
+    if all(row[6] != "fixed" for row in rows) and max(budgets) > 8:
+        summary += "\n\n" + retention_table([p / dev / "per_example_predictions.csv" for p in paths])
+    if readouts and 16 in budgets:
+        summary += ("\n\n**Whole-answer memory · calibrated Wilson exact matches**\n\n"
+                    "| Model | Split | Readout | Anchor | T | Solved | Lost | Gained | Kept throughout |\n"
+                    "|---|---|---|---:|---:|---:|---:|---:|---:|")
+        for row in readouts:
+            if row["policy"] == "calibrated" and row["step"] == 16:
+                summary += ("\n| {model} | {split} | {readout} | {anchor} | {step} | {solved}/{n} |"
+                            " {lost} | {gained} | {kept_continuously} |").format(**row)
     archive.parent.mkdir(parents=True, exist_ok=True)
     scores = archive.with_suffix(".csv")
     with scores.open("w", newline="", encoding="utf-8") as stream:
@@ -89,9 +108,16 @@ def evaluate_comparison(
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as bundle:
         bundle.writestr("summary.md", summary)
         bundle.write(scores, "scores.csv")
+        if readouts:
+            memory_csv = archive.with_suffix(".readouts.csv")
+            with memory_csv.open("w", newline="", encoding="utf-8") as stream:
+                readout_writer = csv.DictWriter(stream, fieldnames=list(readouts[0]))
+                readout_writer.writeheader()
+                readout_writer.writerows(readouts)
+            bundle.write(memory_csv, "readouts.csv")
         for path in paths:
             for file in ("run_metadata.json", "history.json", "progress.png",
-                         "dev/sweep_summary.json", "dev/per_example_predictions.csv"):
+                         f"{dev}/sweep_summary.json", f"{dev}/per_example_predictions.csv"):
                 if (path / file).is_file():
                     bundle.write(path / file, Path(*path.parts[-3:]) / file)
     return summary
