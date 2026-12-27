@@ -31,3 +31,28 @@ git archive --format=tar.gz --prefix=maze/ -o ../maze-m0ds.tar.gz HEAD README.md
 ```
 
 The launcher calls `src.training.m0_comparison` and exports a ZIP under `checkpoints/m0-comparison/`. Keep the weights and resume state in their original run directories. Treat Wilson v2 scores as development measurements.
+
+## M3 answer memory experiment
+
+[M3_memory.ipynb](M3_memory.ipynb) compares a learned write gate with direct replacement.
+Build the archive from the working branch with the command below and put it in
+`MyDrive/recursive-reasoning-scaling/` beside the existing `data/wilson_v2/` directory.
+
+```bash
+git archive --format=tar.gz --prefix=maze/ -o ../maze-m3.tar.gz HEAD README.md AGENTS.md CONTRIBUTING.md requirements*.txt docs src scripts tests notebooks configs papers/README.md
+```
+
+In a fresh Colab T4 runtime, run all cells. The default CONFIGS list trains both
+full-width models with seed 42. The notebook automatically reuses the previous
+`checkpoints/m0-comparison/full/m2/42/01/best.pt` if present and checks the pairing
+against its metadata. Its original evaluation stays in `dev/`. New evaluations go
+into `dev_memory/`. When the reference is absent, append `"configs/exp_m2.yaml"` to
+CONFIGS to train it too. Set M2_REFERENCE to None for a standalone comparison.
+
+Locally, the default is a one-epoch smoke run. To repeat the CPU pilot, set
+SMOKE=False and M2_REFERENCE=None, and select `configs/pilot_m3.yaml`,
+`configs/pilot_m3_ungated.yaml` and `configs/pilot_memory_m2.yaml`. Keep the same
+attempt to resume interrupted runs. Use a new attempt after changing settings or revision.
+The ZIP contains scores.csv for raw predictions, readouts.csv for both selection
+rules, a Markdown summary, run metadata, histories and per-example raw scores.
+See the [pilot report](../reports/m3_pilot/README.md) for definitions and limitations.
