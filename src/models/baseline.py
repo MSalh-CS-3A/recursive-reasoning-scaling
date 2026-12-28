@@ -88,6 +88,15 @@ class FeedforwardMazeCNN(nn.Module):
         )
         self.head = nn.Conv2d(hidden_channels, 1, kernel_size=1)
 
+    def block_logits(self, x: torch.Tensor) -> torch.Tensor:
+        """Read the same head after each untied block for training [B, depth, 1, H, W]."""
+        h = self.stem(x)
+        outputs = []
+        for block in self.blocks:
+            h = block(h, x)
+            outputs.append(self.head(h))
+        return torch.stack(outputs, dim=1)
+
     def forward(
         self,
         x: torch.Tensor,
@@ -155,7 +164,7 @@ def estimate_conv_macs(
 def build_model(model_cfg: dict) -> nn.Module:
     """Factory for project models from YAML config."""
     name = str(model_cfg.get("name", "cnn_baseline")).lower()
-    if name in {"cnn_baseline", "m0", "m0_param", "m0_params", "m0_compute"}:
+    if name in {"cnn_baseline", "m0", "m0_param", "m0_params", "m0_compute", "m0_ds"}:
         default_channels = 22 if name in {"m0_param", "m0_params"} else 64
         default_blocks = int(model_cfg.get("train_iterations", 8))
         return FeedforwardMazeCNN(
@@ -165,6 +174,15 @@ def build_model(model_cfg: dict) -> nn.Module:
             kernel_size=int(model_cfg.get("kernel_size", 3)),
             block_layers=int(model_cfg.get("recurrent_block_layers", 2)),
             reinject_input=bool(model_cfg.get("reinject_input", True)),
+        )
+    if name in {"m3", "m3_ungated"}:
+        from src.models.memory import MemoryCNN
+
+        return MemoryCNN(
+            in_channels=int(model_cfg.get("in_channels", 3)),
+            hidden_channels=int(model_cfg.get("hidden_channels", 64)),
+            default_steps=int(model_cfg.get("train_iterations", 8)),
+            gated=name == "m3",
         )
     if name in {"m1", "m2", "recurrent_cnn", "recurrent_maze_cnn"}:
         from src.models.recurrent import RecurrentMazeCNN

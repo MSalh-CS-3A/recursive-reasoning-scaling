@@ -30,6 +30,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from src.data.dataset import MazeDataset
+from src.evaluation.answer_memory import compare_readouts
 from src.evaluation.metrics import (
     evaluate_batch,
     evaluate_iterations,
@@ -499,6 +500,7 @@ def evaluate_checkpoint_sweep(
     latency_repeats: int = 50,
     per_cell_limit: int | None = None,
     measure_latency: bool = True,
+    compare_confidence: bool = False,
 ) -> dict:
     """Run the full frozen-checkpoint ID/OOD inference scaling sweep and export results."""
     ckpt_file = Path(checkpoint_path)
@@ -578,6 +580,11 @@ def evaluate_checkpoint_sweep(
                 model_name=model_name,
                 seed=seed,
             )
+            if compare_confidence and is_iterative and train_iterations in active_budgets:
+                # Keep the primary strict scores and latency measurements on raw outputs.
+                split_report["readout_comparison"] = compare_readouts(
+                    out_cat, y_cat, train_iterations, prob_to_logit(tau), active_budgets
+                )
             split_reports[split_name] = split_report
             all_example_rows.extend(example_rows)
             all_csv_rows.extend(csv_rows)

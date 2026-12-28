@@ -1,0 +1,7 @@
+split,n,failed_both,gained,lost,retained,lost_with_wall_violation,lost_with_disconnection
+test_id,2000,6,11,823,1160,369,662
+test_ood_l,1000,263,110,273,354,131,174
+test_ood_e,1000,2,6,351,641,170,279
+test_ood_le,500,205,60,85,150,42,54
+test_size_21,1000,455,50,266,229,99,239
+test_size_31,1000,742,3,191,64,67,184
