@@ -41,7 +41,9 @@ def test_prefix_draws_are_reproducible_and_bounded():
 
 def test_transitions_count_kept_lost_and_gained():
     solved = np.array([[1, 1, 0], [1, 0, 0], [0, 1, 1], [0, 0, 0]], dtype=bool)
-    assert transition_rows(solved, anchor=1)[1] == {"step": 2, "n": 4, "solved": 2, "kept": 1, "lost": 1, "gained": 1}
+    assert transition_rows(solved, anchor=1)[1] == {
+        "step": 2, "n": 4, "solved": 2, "kept": 1, "kept_throughout": 1, "lost": 1, "gained": 1}
+    assert transition_rows(np.array([[1, 0, 1]], dtype=bool), anchor=1)[2]["kept_throughout"] == 0
     with pytest.raises(ValueError):
         transition_rows(solved, anchor=4)
 
@@ -67,5 +69,5 @@ def test_smoke_run_trains_evaluates_and_reuses(tmp_path):
     before = entries[2]["checkpoint"].stat().st_mtime_ns
     assert hz.run_phase2(["m2"], [0, 4], [42], **args)[2]["checkpoint"].stat().st_mtime_ns == before
     summary = evaluate_entries(entries, args["data_root"], tmp_path / "report", device="cpu", smoke=True)
-    assert "Criteria" in summary and (tmp_path / "report/curves.png").is_file()
+    assert "Horizon minus control" in summary and "| m2 | 42 | horizon 4 | OOD-L |" in summary and (tmp_path / "report/curves.png").is_file()
     assert export_results(entries, tmp_path / "report", tmp_path / "out.zip").stat().st_size > 1000

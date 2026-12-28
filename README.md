@@ -38,7 +38,7 @@ For a small synthetic timing run, open [the CPU notebook](notebooks/cpu_smoke.ip
 First pilot by 1 December; main results target 15 December; final report (6–8 pages + references) and reproducible code due 31 December 2026. Written exam: 18 December.
 
 ## Status
-The exploratory difficulty study compared three generators over 18,000 validated maze instances. Wilson v2 is now generated and frozen with 17,500 topology-disjoint instances across eight splits, including symmetric fixed-size difficulty contrasts and two larger-grid tests. Exact BFS labels, portable content IDs and a PyTorch dataset API are available. The [paired seed-42 T4 comparison](reports/wilson_v2_trio_42/README.md) measures the effect of block supervision, weight sharing and additional inference steps. Wilson v2 now serves as development data. Final confirmation requires fresh splits.
+The exploratory difficulty study compared three generators over 18,000 validated maze instances. Wilson v2 is now generated and frozen with 17,500 topology-disjoint instances across eight splits, including symmetric fixed-size difficulty contrasts and two larger-grid tests. Exact BFS labels, portable content IDs and a PyTorch dataset API are available. The [paired seed-42 T4 comparison](reports/wilson_v2_trio_42/README.md) measures the effect of block supervision, weight sharing and additional inference steps. The [horizon and M4 report](reports/phase2_m4/README.md) covers retention and learned answer selection on three seeds. Wilson v2 now serves as development data. Final confirmation requires fresh splits.
 
 ## Approach
 1. Generate synthetic mazes and exact shortest-path labels with BFS.
