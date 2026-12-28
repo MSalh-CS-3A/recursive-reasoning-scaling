@@ -4,6 +4,11 @@ import torch
 import torch.nn.functional as F
 
 
+def confidence_score(logits: torch.Tensor, threshold: float = 0.0) -> torch.Tensor:
+    """Mean log confidence in the thresholded decisions, over the last three dimensions [C,H,W]."""
+    return -F.softplus(-(logits - threshold).abs()).mean(dim=(-3, -2, -1))
+
+
 @torch.no_grad()
 def confidence_steps(logits: torch.Tensor, anchor: int = 8, threshold: float = 0.0) -> torch.Tensor:
     """Return one-based source steps [B,T] for raw outputs up to anchor and the best prefix since.
@@ -14,7 +19,7 @@ def confidence_steps(logits: torch.Tensor, anchor: int = 8, threshold: float = 0
     """
     if logits.ndim != 5 or not 1 <= anchor <= logits.shape[1]:
         raise ValueError("Expected [B,T,C,H,W] logits and an anchor within the trajectory")
-    scores = -F.softplus(-(logits - threshold).abs()).mean(dim=(2, 3, 4))
+    scores = confidence_score(logits, threshold)
     indices = torch.arange(1, logits.shape[1] + 1, device=logits.device).expand(logits.shape[0], -1).clone()
     best = scores[:, anchor - 1]
     for i in range(anchor, logits.shape[1]):

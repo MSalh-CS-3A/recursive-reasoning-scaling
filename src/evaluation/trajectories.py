@@ -48,8 +48,22 @@ def transition_rows(solved: np.ndarray, anchor: int = ANCHOR) -> list[dict]:
     for t in range(anchor, solved.shape[1] + 1):
         now = solved[:, t - 1]
         rows.append({"step": t, "n": len(solved), "solved": int(now.sum()), "kept": int((start & now).sum()),
+                     "kept_throughout": int(solved[:, anchor - 1:t].all(1).sum()),
                      "lost": int((start & ~now).sum()), "gained": int((~start & now).sum())})
     return rows
+
+
+def paired_difference(a: np.ndarray, b: np.ndarray, draws: int = 10_000, seed: int = 0) -> dict:
+    """Mean of a - b over the same mazes, with a 95% bootstrap interval that resamples mazes.
+
+    It covers the choice of mazes for one trained model, not the variation between training seeds.
+    """
+    if a.shape != b.shape or a.ndim != 1 or not len(a):
+        raise ValueError("Expected two outcome vectors over the same mazes")
+    counts = np.array([(a & ~b).sum(), (~a & b).sum(), (a == b).sum()])
+    samples = np.random.default_rng(seed).multinomial(len(a), counts / len(a), size=draws)
+    low, high = np.quantile((samples[:, 0] - samples[:, 1]) / len(a), (0.025, 0.975))
+    return {"difference": float((counts[0] - counts[1]) / len(a)), "low": float(low), "high": float(high)}
 
 
 def evaluate_entries(entries: Sequence[dict], data_root: Path, output: Path, *, device: str,
@@ -58,7 +72,7 @@ def evaluate_entries(entries: Sequence[dict], data_root: Path, output: Path, *, 
     output.mkdir(parents=True, exist_ok=True)
     splits = ("validation", *DEFAULT_TEST_SPLITS)
     data = {split: load_split(data_root, split, 1 if smoke else None) for split in splits}
-    rows = []
+    rows, outcomes = [], {}
     for entry in entries:
         ckpt = torch.load(entry["checkpoint"], map_location="cpu", weights_only=True)
         model = build_model(ckpt["config"]["model"]).to(device)
@@ -70,6 +84,7 @@ def evaluate_entries(entries: Sequence[dict], data_root: Path, output: Path, *, 
             name = f"{entry['model']}-{entry['seed']}-{entry['arm']}-{split}".replace(" ", "_")
             np.savez_compressed(output / f"{name}.npz", raw=both[0], confidence=both[1],
                                 maze_id=np.array([r["id"] for r in dataset.rows]))
+            outcomes[entry["model"], entry["seed"], entry["arm"], split] = both[0]
             for readout, solved in zip(("raw", "confidence"), both, strict=True):
                 rows += [{"model": entry["model"], "seed": entry["seed"], "arm": entry["arm"], "split": split,
                           "readout": readout, **row} for row in transition_rows(solved)]
@@ -78,10 +93,40 @@ def evaluate_entries(entries: Sequence[dict], data_root: Path, output: Path, *, 
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    summary = ("**Smoke check only**\n\n" if smoke else "") + format_summary(rows)
+    summary = ("**Smoke check only**\n\n" if smoke else "") + format_summary(rows) + compare_with_control(outcomes, entries)
     (output / "summary.md").write_text(summary, encoding="utf-8")
     plot_trajectories(rows, output / "curves.png")
     return summary
+
+
+def compare_with_control(outcomes: dict, entries: Sequence[dict]) -> str:
+    """Paired differences between each horizon arm and its control, then the training cost."""
+    lines = ["", "## Horizon minus control, raw answers on the same mazes", "",
+             "Points with a 95% bootstrap interval over mazes. Continuous retention counts mazes solved at every step "
+             "from 8 to 32, among those solved at 8.", "",
+             "| Model | Seed | Training | Split | T=8 | T=16 | T=32 | Continuous retention: control | horizon |",
+             "|---|---:|---|---|---:|---:|---:|---:|---:|"]
+    for model, seed, arm, split in outcomes:
+        control = outcomes.get((model, seed, "control (8 steps)", split))
+        if control is None or not arm.startswith("horizon"):
+            continue
+        solved, cells, kept = outcomes[model, seed, arm, split], [], []
+        for t in (8, 16, 32):
+            d = {k: 100 * v for k, v in paired_difference(solved[:, t - 1], control[:, t - 1]).items()}
+            cells.append(f"{d['difference']:+.1f} [{d['low']:+.1f}, {d['high']:+.1f}]")
+        for run in (control, solved):
+            kept.append(f"{run[:, ANCHOR - 1:32].all(1).sum()}/{run[:, ANCHOR - 1].sum()}")
+        lines.append(f"| {model} | {seed} | {arm} | {LABELS[split]} | {' | '.join(cells + kept)} |")
+    lines += ["", "Criteria: OOD-L at 32 above the control with an interval above 0, and ID at 8 at most 1 point below it.", "",
+              "## Training cost", "", "| Model | Seed | Training | Minutes | Peak GPU memory (MB) | Best epoch |",
+              "|---|---:|---|---:|---:|---:|"]
+    for entry in entries:
+        path = Path(entry["checkpoint"]).parent / "run_metadata.json"
+        meta = json.loads(path.read_text()) if entry["arm"] != "phase 1" and path.is_file() else None
+        if meta:
+            lines.append(f"| {entry['model']} | {entry['seed']} | {entry['arm']} | {meta['training_seconds'] / 60:.1f} | "
+                         f"{meta['peak_memory_mb'] or '–'} | {meta['best_epoch']} |")
+    return "\n".join(lines) + "\n"
 
 
 def _select(rows, **match) -> dict[int, dict]:

@@ -108,11 +108,11 @@ def check_device(device: str) -> torch.device:
     """Run one convolution now so an unusable GPU fails before training."""
     target = torch.device(device)
     if target.type == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError("No GPU. On Kaggle choose Settings > Accelerator > GPU T4 x2.")
+        raise RuntimeError("No GPU. Choose a T4 in the runtime (Colab) or accelerator (Kaggle) settings.")
     try:
         nn.Conv2d(3, 4, 3).to(target)(torch.zeros(1, 3, 8, 8, device=target)).sum().item()
     except RuntimeError as exc:
-        raise RuntimeError("This GPU does not work with the installed PyTorch. Choose GPU T4 x2.") from exc
+        raise RuntimeError("This GPU does not work with the installed PyTorch. Choose a T4.") from exc
     return target
 
 
@@ -163,6 +163,8 @@ def train_horizon(
     updates = epochs * math.ceil(len(x_train) / batch)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, updates, eta_min=learning_rate * 0.01)
     output.mkdir(parents=True, exist_ok=True)
+    if target.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(target)
     history, best, start = [], None, perf_counter()
     for epoch in range(1, epochs + 1):
         model.train()
@@ -208,6 +210,7 @@ def train_horizon(
         "settings": settings, "best_epoch": best[1], "selected_threshold": threshold,
         "train_ids_sha256": ids_sha256(sample_ids(train_data)), "val_ids_sha256": ids_sha256(sample_ids(val_data)),
         "training_seconds": round(perf_counter() - start, 1), "torch": torch.__version__,
+        "peak_memory_mb": round(torch.cuda.max_memory_allocated(target) / 1e6) if target.type == "cuda" else None,
         "device": torch.cuda.get_device_name(target) if target.type == "cuda" else "cpu",
     }, indent=1))
     return output

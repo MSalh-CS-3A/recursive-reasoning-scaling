@@ -57,14 +57,29 @@ The ZIP contains scores.csv for raw predictions, readouts.csv for both selection
 rules, a Markdown summary, run metadata, histories and per-example raw scores.
 See the [pilot report](../reports/m3_pilot/README.md) for definitions and limitations.
 
-## Phase 2 on Kaggle
+## Experiments A and B on Colab or Kaggle
 
-[phase2_kaggle.ipynb](phase2_kaggle.ipynb) continues the trained M2 and ungated M3 for
+[phase2_horizon.ipynb](phase2_horizon.ipynb) (A) continues the trained M2 and ungated M3 for
 50 epochs, with and without a detached prefix of up to 24 steps
-([module](../src/training/horizon.py)). Attach one private Kaggle dataset that holds
-three folders side by side: `maze/` (this source tree), `wilson_v2/` (the frozen data)
-and `phase1/<model>/<seed>/best.pt` (phase 1 checkpoints). Select the T4 x2 accelerator
-and use Save & Run All. A seed without a phase 1 checkpoint is trained from its
-`configs/exp_*.yaml` file first. Results are in `/kaggle/working/phase2-results.zip`.
+([module](../src/training/horizon.py)). [m4_quality_head.ipynb](m4_quality_head.ipynb) (B)
+freezes a solver and trains small heads that recognize an exact answer
+([module](../src/training/quality.py)). B runs on the phase 1 solver alone. When runs from A
+are present, it also trains heads for them.
 
-Outside Kaggle the notebook runs a two-epoch CPU smoke check and writes to `outputs/`.
+Both use one package, `maze-m4.zip`, with three folders side by side: `maze/` (this source
+tree), `wilson_v2/` (the frozen data) and `phase1/<model>/<seed>/best.pt`. A seed without a
+phase 1 checkpoint is trained from its `configs/exp_*.yaml` file in A.
+
+- Colab: put the ZIP in `MyDrive/recursive-reasoning-scaling/`, choose a T4 and run all
+  cells. Runs and results persist in the `m4/` folder there. Finished runs are reused.
+- Kaggle: attach a private dataset made from the ZIP, choose GPU T4 x2 and use Save & Run
+  All. Results are in `/kaggle/working/`. To use runs from A in B, attach A's output.
+  A saved version keeps its files: `kaggle kernels output <owner>/<notebook> -p <folder>`
+  downloads them, and `--file-pattern 'heads\.pt$'` with `--page-size 200` selects the small ones.
+  If the background run stays queued, open the notebook and use Run All instead. **Files of an
+  interactive session are deleted when it stops.** Download `phase2-results.zip` and
+  `m4-results.zip` as soon as each appears, and check them before stopping the session.
+
+Elsewhere both notebooks run a CPU smoke check and write to `outputs/`. Run A before B, since
+the smoke solver comes from A. Results for M2 on three seeds, and the location of the trained
+weights, are in the [report](../reports/phase2_m4/README.md).
