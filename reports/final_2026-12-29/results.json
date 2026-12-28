@@ -1,0 +1,23 @@
+{
+ "name": "final_2026-12-29",
+ "protocol_sha256": "8b4b9aabf956901b7ee314e9c8a82dccad93949287a5d2d57edcd55849c2831d",
+ "commit": "daa0df18b9dce84eb1779b0e7237b275e91d5c17",
+ "final_set_sha256": "b577147cd12c092e9f763eaf64633266af3be8837430037eb0fffe0d646a6c0c",
+ "criteria": {
+  "OOD-L above step 8 on every primary seed, interval above 0": true,
+  "OOD-L above confidence on every primary seed, interval above 0": true,
+  "ID loses at most 1 point against step 8 on every primary seed": true
+ },
+ "outcomes_sha256": {
+  "primary-run2-42": "3c335f6b130bc842569d354d8ae20fcedfa009ffaa641e905a485a489352dc5b",
+  "primary-run2-123": "ba1a2ed4f3d99b4faa9ab7b8582ee4745f660baa22a3fdfc91b4df3806d13684",
+  "primary-run2-456": "934591c4978517895a4ce32e43f6fef370ecf847b558c07c736181f867c9ca49",
+  "repeat-run1-123": "585f0c1943b6dd94f0a44bd90f84637ccfcd9282e3734f386a2be0c344891138",
+  "repeat-run1-456": "cfe3f3e79ce0c9bfd485dc885d4c62d594e393e8ee3bcc78fac79837fec4f9ac",
+  "repeat-run3-123": "fd9cb1aaf1b44b7265ea9cabfeda35a171b639d226374f6a60d32ba197d01163",
+  "repeat-run3-456": "efaaee57d5f95449069833eb9265f48567ba7bbbf16e66ea7190d97d0d8414bf",
+  "horizon-run2-42": "a31af62a26c25023831bb7ecca8370ed70711056a39eaf9d05f5fab72f8aec86",
+  "horizon-run2-123": "d2741887b2ddf2a137decee5ce5d37d2d566c34a7267c5f099e564660d4de4da",
+  "horizon-run2-456": "3b877a4298c03d867b79bd4b3270b3114a917002ad19bbc9ce8182e59ac7856c"
+ }
+}
