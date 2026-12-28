@@ -23,18 +23,21 @@ def canonical_topology(walls: np.ndarray) -> str:
     return hashlib.sha256(min(v.tobytes() for r in rotations for v in (r, np.fliplr(r)))).hexdigest()
 
 
-def fresh_mazes(data_root: Path, purpose: str, per_cell: int, *, like: str = "train", exclude: set[str] | None = None,
-                max_candidates: int = 1_000_000) -> tuple[torch.Tensor, torch.Tensor, dict]:
+def fresh_mazes(data_root: Path, purpose: str, per_cell: int, *, like: str = "train", size: int | None = None,
+                exclude: set[str] | None = None, max_candidates: int = 1_000_000) -> tuple[torch.Tensor, torch.Tensor, dict]:
     """Return (x, y, info) with `per_cell` mazes for each difficulty cell of the split `like`.
 
+    With `size`, draw `per_cell` mazes of this side in total and keep their natural difficulty, as in the
+    larger-grid tests. `like` is then ignored.
     `purpose` names the random stream, so the same name always gives the same mazes. Topologies of
     every frozen split and of `exclude` are rejected. `exclude` receives the accepted topologies.
     """
     if per_cell < 1:
         raise ValueError("per_cell must be positive")
     metadata = json.loads((data_root / "dataset.json").read_text())
-    config, size = metadata["config"], metadata["config"]["raster_size"]
-    left = {cell: per_cell for cell in metadata["splits"][like]["cell_counts"]}
+    config, natural = metadata["config"], size is not None
+    left = {"natural": per_cell} if natural else dict.fromkeys(metadata["splits"][like]["cell_counts"], per_cell)
+    size = size or config["raster_size"]
     seen = exclude if exclude is not None else set()
     for split in metadata["splits"]:
         seen.update(row["canonical_topology_sha256"] for row in read_manifest(data_root / f"{split}.csv"))
@@ -46,7 +49,7 @@ def fresh_mazes(data_root: Path, purpose: str, per_cell: int, *, like: str = "tr
         start, goal = sample_endpoints(size, _seed("fresh-endpoints", purpose, index))
         forward = solve_bfs(walls, start, goal)
         extra = min(forward.extra, solve_bfs(walls, goal, start).extra)
-        cell = "-".join(BANDS[sum(value >= cut for cut in cuts)] for value, cuts in
+        cell = "natural" if natural else "-".join(BANDS[sum(value >= cut for cut in cuts)] for value, cuts in
                         ((forward.length, config["l_cutoffs"]), (extra, config["e_cutoffs"])))
         if not left.get(cell):
             continue
@@ -62,5 +65,5 @@ def fresh_mazes(data_root: Path, purpose: str, per_cell: int, *, like: str = "tr
     if any(left.values()):
         raise RuntimeError(f"Candidate budget exhausted with {left} mazes missing")
     x, y = np.stack(xs), np.stack(ys)
-    info = {"purpose": purpose, "like": like, "per_cell": per_cell, "n": len(x), "x_sha256": array_digest(x)}
+    info = {"purpose": purpose, "like": None if natural else like, "per_cell": per_cell, "n": len(x), "x_sha256": array_digest(x)}
     return torch.from_numpy(x).float(), torch.from_numpy(y).float(), info

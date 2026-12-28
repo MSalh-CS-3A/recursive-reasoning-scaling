@@ -6,8 +6,8 @@ Two exploratory experiments for issue #20, run on 2026-12-28 with M2 and seeds 4
 solver produces. The experiments ran three times on Kaggle. The first run is analyzed in detail,
 then compared with the two others in [repeated runs](#repeated-runs). Setup, criteria and alternatives are in the [decision log](../../docs/DECISIONS.md).
 
-**All scores below are development results.** Wilson v2 guided these choices. A final score
-needs fresh mazes.
+**All scores below are development results.** Wilson v2 guided these choices. The chosen system
+was then scored once on unseen mazes: see the [final evaluation](../final_2026-12-29/README.md).
 
 ## Findings
 
