@@ -1,0 +1,49 @@
+# Frozen protocol of the final evaluation. Written before any maze of the final set was scored.
+# Do not edit after the evaluation: results.json records the SHA-256 of this file.
+name: final_2026-12-29
+purpose: final-test-2026-12-29  # names the random streams of the mazes
+weights_root: checkpoints/phase2_m4
+anchor: 8    # training steps of M2, first step that can be selected
+budget: 16   # M4 keeps its best-scored answer from step 8 to this step
+
+# One head for every solver. It was trained on answers of the original seed 42 M2.
+head:
+  path: local_seed42/m4/m2/phase_1/42/heads.pt
+  variant: mask_max
+  sha256: 8f600a9fbb5f738ef6c21bd6522a78deafcf781da78a1e97f2fae6543f3e63a8
+
+# Same composition as Wilson v2. `count` is per difficulty cell with `like`, total with `size`.
+splits:
+  test_id: {like: test_id, count: 500}
+  test_ood_l: {like: test_ood_l, count: 500}
+  test_ood_e: {like: test_ood_e, count: 500}
+  test_ood_le: {like: test_ood_le, count: 500}
+  test_size_21: {size: 21, count: 1000}
+  test_size_31: {size: 31, count: 1000}
+
+# Mazes that trained or selected an M4 head. They are excluded with every split of Wilson v2.
+exclude_head_seeds: [42, 123, 456]
+
+# primary: run 2, the released run with all its files. The headline is its mean over three seeds.
+# repeat: the other trainings of the original M2. horizon: ablation on retention.
+solvers:
+  - {role: primary, run: run2, seed: 42, path: run2/phase1/m2/42/best.pt,
+     sha256: 233b26d688edb7a2a6636d6469eb0ab8c7e379d8df275a0bec2c42afe8634c14}
+  - {role: primary, run: run2, seed: 123, path: run2/phase1/m2/123/best.pt,
+     sha256: 9767c589884794b9935ed766df78d529e29e5e50f3636767147bf395bfee0229}
+  - {role: primary, run: run2, seed: 456, path: run2/phase1/m2/456/best.pt,
+     sha256: e7eab0f0380ba8f21304a404003ddf04c89fb3f857510a0f48272fdefb23b2f5}
+  - {role: repeat, run: run1, seed: 123, path: run1/phase1/m2/123/best.pt,
+     sha256: a838ac8513bc3d9c52cd7464538c28b60e936672642ce1eb6ab804a887d1dec7}
+  - {role: repeat, run: run1, seed: 456, path: run1/phase1/m2/456/best.pt,
+     sha256: 02a4b08d45f5f1de50381dbfb265446e3011656167b6c8a6773583c690c3a682}
+  - {role: repeat, run: run3, seed: 123, path: run3/phase1/m2/123/best.pt,
+     sha256: 709a78f9270e52eeb7edd3501821694f56cce3669c6a1a1cdaa87005b839e55b}
+  - {role: repeat, run: run3, seed: 456, path: run3/phase1/m2/456/best.pt,
+     sha256: b70db22f5e8c22e1549b6fd7035d250cb95a60a9c5932105be319021bb50ab79}
+  - {role: horizon, run: run2, seed: 42, path: run2/phase2/m2/h24/42/best.pt,
+     sha256: 260e7768aa6a48c8e620a528a059e6a16cde71674a08fc99353916c337349810}
+  - {role: horizon, run: run2, seed: 123, path: run2/phase2/m2/h24/123/best.pt,
+     sha256: 12fed10cef2fa680291426900755ce9d8fc0a3c7ae9ab2b94ce2d262fa08b5af}
+  - {role: horizon, run: run2, seed: 456, path: run2/phase2/m2/h24/456/best.pt,
+     sha256: 9755f3a0a79e1a5980143e2e85b7b0b42f294c815805a6a396f6a3f26d559159}
