@@ -1,0 +1,98 @@
+\section{Evaluation on new mazes}
+\label{sec:final}
+\subsection{Protocol}
+We fixed the system, the mazes, the measures and the success criteria before scoring the final set. The system is the original M2 with the transferred M4 over steps 8 to 16. Three training runs were available. We chose the one with a complete set of saved weights, whose development score lay between the two others. For every seed, M4 had to beat both step eight and confidence on OOD-L with a 95\% interval above zero, and lose at most one point on ID.
+
+For maze $i$ and baseline $b$, the paired gain averages the three solver seeds,
+\begin{equation}
+ d_i=\frac{1}{3}\sum_{s\in\{42,123,456\}}
+ \bigl(a^{\mathrm{M4}}_{is}-a^b_{is}\bigr),
+\end{equation}
+where $a$ is one for an exact answer and zero otherwise. We resample the $d_i$ 10,000 times and report the 95\% bootstrap interval of their mean. It covers the choice of mazes, not the variation between trainings.
+
+\begin{table*}[!t]
+\centering
+\caption{\textbf{Final solve rates on 6,500 new mazes.} Percentages averaged over three frozen M2 solvers. The path rule reaches exactly the oracle score, so they share a column. The last column is the paired gain of M4 over step eight in points, with a 95\% interval over mazes.}
+\label{tab:final}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrr@{}}
+\toprule
+Split & Mazes & Step 8 & Step 16 & Confidence & M4 & Rule = oracle & M4 gain [95\% interval]\\
+\midrule
+ID & 2,000 & 98.8 & 60.8 & 90.8 & 99.5 & 99.5 & $+0.7\ [0.5,0.9]$\\
+OOD-L & 1,000 & 57.3 & 40.2 & 61.8 & 76.1 & 76.3 & $+18.9\ [17.3,20.5]$\\
+OOD-E & 1,000 & 98.8 & 65.1 & 92.3 & 99.7 & 99.7 & $+0.9\ [0.6,1.3]$\\
+OOD-LE & 500 & 43.7 & 36.5 & 51.0 & 60.7 & 60.7 & $+17.0\ [15.0,19.1]$\\
+\midrule
+$21\times21$ & 1,000 & 48.4 & 32.3 & 50.1 & 54.7 & 54.8 & $+6.3\ [5.4,7.4]$\\
+$31\times31$ & 1,000 & 20.2 & 11.5 & 21.7 & 24.4 & 24.4 & $+4.2\ [3.4,5.1]$\\
+\bottomrule
+\end{tabular*}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=.98\linewidth]{fig/budgets.pdf}
+\caption{\textbf{Where extra steps help.} (a) Three ways to choose an answer from the same predictions, averaged over three solvers. The last answer peaks at step ten. M4 keeps improving up to step 16. (b) Solve rate by path length. The largest gain is on paths of 30 to 36 edges.}
+\label{fig:budget}
+\end{figure*}
+
+\subsection{The effect of selection}
+On OOD-L, M4 solves 76.1\% of mazes, against 57.3\% at step eight and 61.8\% with confidence (Table~\ref{tab:final}). The gain over confidence is 14.4 points (95\% interval 13.1 to 15.7). All criteria are met for every seed (Table~\ref{tab:seeds}).
+
+A better fixed step does not explain this gain. Even the best step chosen afterwards on the final set, step ten, gives only 65.9\% (Figure~\ref{fig:budget}a).
+
+\begin{table}[t]
+\centering
+\caption{\textbf{OOD-L results per seed.} M4 solve rate (\%) and paired gains in points, with 95\% intervals over 1,000 mazes.}
+\label{tab:seeds}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Seed & M4 & vs.\ step 8 & vs.\ confidence\\
+\midrule
+42 & 79.5 & 18.0 [15.7, 20.4] & 15.1 [12.9, 17.4]\\
+123 & 78.5 & 19.3 [16.9, 21.7] & 17.4 [15.1, 19.8]\\
+456 & 70.4 & 19.3 [16.9, 21.7] & 10.6 [8.7, 12.6]\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Table~\ref{tab:flow} follows the 3,000 OOD-L cases, one per maze and seed. Between steps 8 and 16, the solver loses 838 correct answers and ends with 327 new ones. M4 keeps every initial success and adds 566. Among the 571 cases first solved after step eight, 244 are wrong again at step 16, as in Figure~\ref{fig:case}. Checking only the two ends would miss them.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{What survives the extra steps?} OOD-L cases compared with step eight, where 1,718 of 3,000 are solved.}
+\label{tab:flow}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Returned answer & Kept & Lost & Gained & Total\\
+\midrule
+Last prediction & 880 & 838 & 327 & 1,207\\
+Confidence & 1,426 & 292 & 427 & 1,853\\
+M4 & 1,718 & 0 & 566 & 2,284\\
+Path rule, oracle & 1,718 & 0 & 571 & 2,289\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsection{Is a learned selector needed here?}
+\label{sec:rule}
+On these mazes, no. The path rule of Section~\ref{sec:select} is exact when there are no cycles. An accepted prediction is then a set of trees. Every tree with at least two cells has at least two ends, and only the start and the goal can be ends. There is thus a single tree, the path from start to goal.
+
+We checked this after the frozen evaluation. The rule agrees with the labels on all 312,000 predictions of the three solvers. It also saves time, because it can stop at the first valid path, after 10.3 steps on average on OOD-L. M4 always runs all 16.
+
+The interest of M4 is what it learns without being told. Its training only says whether a whole answer is right. It receives no rule and no location of the errors. It still misses only 5 of the 2,289 solvable cases, and it transfers to solvers it never saw. In four of these misses only one step was correct. In the fifth, all nine scores were equal. We did not test whether M4 internally computes the same checks.
+
+\subsection{Where the system still fails}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.98\linewidth]{fig/failures.pdf}
+\caption{\textbf{When there is nothing to select.} Two mazes that all three solvers fail at every step from 8 to 16. Each has the median path length among such mazes of its size. The predictions come from seed 42. Colors as in Figure~\ref{fig:case}.}
+\label{fig:failures}
+\end{figure*}
+
+Path length is the main obstacle. With high exploration alone, step eight already solves 98.8\% of mazes. Beyond 24 edges, performance drops quickly (Figure~\ref{fig:budget}b). M4 doubles the solve rate on paths of 30 to 36 edges, from 25.6 to 52.1\%. From 38 edges, it reaches only 4.8\%.
+
+In these cases there is nothing to select. On $31\times31$ grids, M4 returns all 731 correct candidates among 3,000 cases, and the other cases have none. Figure~\ref{fig:failures} shows one failure of each size. The solver marks a few cells near the endpoints and leaves out the middle of the path. Eight more steps do not extend it.

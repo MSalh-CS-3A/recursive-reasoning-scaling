@@ -1,0 +1,13 @@
+# LaTeX build files. Only the compiled documents are ignored, so PDF figures can be tracked.
+*.aux
+*.bak
+*.bbl
+*.blg
+*.brf
+*.log
+*.out
+*.fls
+*.synctex.gz
+*.fdb_latexmk
+/main.pdf
+/rebuttal.pdf

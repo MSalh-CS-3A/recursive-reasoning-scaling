@@ -1,0 +1,110 @@
+\section{Development experiments}
+\label{sec:development}
+These experiments guided our choices on Wilson v2. Studies differ in seeds or batch order, so we compare models only within a study. Section~\ref{sec:final} gives the final scores on new mazes.
+
+\subsection{Do shared weights and extra losses help?}
+\begin{table}[t]
+\centering
+\caption{\textbf{First runs.} Solve rate (\%) at depth eight, with the standard deviation over seeds when there are two. MACs are millions of convolution multiply-accumulates per $15\times15$ maze.}
+\label{tab:early}
+\small
+\setlength{\tabcolsep}{2pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrcc@{}}
+\toprule
+Model & Params & MACs & Seeds & ID & OOD-L\\
+\midrule
+M0-Params & 75,439 & 16.9 & 2 & $96.2\pm1.3$ & $23.1\pm7.6$\\
+M0-Compute & 606,529 & 136.2 & 1 & 99.0 & 39.0\\
+M1 & 77,441 & 136.2 & 2 & $99.1\pm0.1$ & $29.6\pm7.3$\\
+M2 & 77,441 & 136.2 & 1 & 99.1 & 59.1\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+All models nearly solve ID mazes (Table~\ref{tab:early}), so long paths make the difference. On validation, every error of M0-Compute lies on a path longer than 17 edges, the reach of its convolutions. M2 leads on OOD-L. However, two seeds of the same model can differ by ten points, and M1 and M2 used different seeds.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Controlled comparison.} Solve rate (\%), seed 42. The first three columns use the same computation at inference. The last one runs the same M2 for twice as many steps.}
+\label{tab:trio}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Split & M0-Compute & M0-DS & M2, 8 & M2, 16\\
+\midrule
+ID & 98.2 & 98.7 & 99.2 & 58.6\\
+OOD-L & 28.6 & 46.3 & 62.7 & 46.4\\
+OOD-E & 98.1 & 98.5 & 99.2 & 64.7\\
+OOD-LE & 16.0 & 21.4 & 47.0 & 42.0\\
+$21\times21$ & 41.6 & 44.4 & 49.5 & 27.9\\
+$31\times31$ & 22.1 & 22.1 & 25.5 & 6.7\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+We therefore reran three models with the same seed and batch order (Table~\ref{tab:trio}). On OOD-L, adding a loss after every block gains 17.7 points. Sharing the block gains another 16.4 points with 7.8 times fewer parameters. This is one seed, and M0-Compute scored 39.0\% with another one. The order of the models is clearer than the size of the gaps.
+
+\paragraph{What breaks after step eight?}
+Of the 627 OOD-L mazes solved by M2 at step eight, 273 are wrong at step 16, while 110 new ones become correct. Among the 273 losses, 174 paths are cut and 131 cross walls, sometimes both. On OOD-LE, mean IoU even rises from 0.774 to 0.820 while the solve rate drops by five points. A prediction can cover more of the path and still fail at one junction.
+
+\subsection{Can the solver keep its own answer?}
+\label{sec:keep}
+\paragraph{A gated memory (M3).}
+M3 stores the predicted answer in a second state. At each cell, a learned gate decides how much of the new proposal replaces the old answer. In a small pilot (32 channels, 1,000 training mazes), the gate looked promising. It raised OOD-L successes at step eight from 11 to 81 out of 1,000. At full size the result reversed (Table~\ref{tab:memory}). M3 keeps a larger share of its answers, but it finds far fewer of them. We dropped it.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{The memory keeps more but finds less.} Full-size models, OOD-L, seed 42. \emph{Kept} is the share of step-eight successes still correct at step 16. \emph{Any} counts mazes solved at any step from 8 to 16.}
+\label{tab:memory}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Model & Step 8 & Step 16 & Kept & Any\\
+\midrule
+M2 & 62.7 & 46.4 & 56.5 & 80.5\\
+M3 without gate & 57.2 & 32.9 & 49.1 & 64.9\\
+M3 & 47.6 & 39.2 & 66.4 & 57.6\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\paragraph{A longer training horizon.}
+We also continue the training of M2 for 50 epochs in two ways. The control always starts from $h_0$. In the other version, half of the batches first run a random number of steps without gradients, at most 24. Both then train on eight steps with a loss at each one. They share batches, learning-rate schedule and number of updates, but the second uses more computation.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig/horizon.pdf}
+\caption{\textbf{A longer horizon stabilizes the last answer.} OOD-L development scores of the last prediction, averaged over three seeds.}
+\label{fig:horizon}
+\end{figure}
+
+The longer horizon keeps its answers (Figure~\ref{fig:horizon}). At step 32 it solves 65.4\% of long paths, against 0.5\% for the control and 0.1\% for the original M2. Yet it solves fewer mazes at \emph{any} step from 8 to 32, 72.6\% against 77.2\%. This holds in eight of nine pairs over three runs and three seeds. As with M3, stability costs candidates. This is why we keep the original M2 and save its answers outside the network.
+
+\subsection{What should a selector see?}
+\label{sec:heads}
+\begin{table}[t]
+\centering
+\caption{\textbf{What the selector reads.} OOD-L development scores (\%), mean over three seeds, steps 8 to 16. The middle block trains one selector per solver.}
+\label{tab:heads}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrr@{}}
+\toprule
+Selection rule & Original M2 & Longer horizon\\
+\midrule
+Best fixed step on validation & 58.8 & 61.9\\
+Confidence & 61.9 & 69.2\\
+\midrule
+Path, mean over cells & 56.0 & 61.4\\
+Path and state, mean & 68.2 & 67.7\\
+Path and state, max & 69.3 & 68.3\\
+Path, max (own M4) & \textbf{76.6} & 63.8\\
+\midrule
+Transferred M4 & \textbf{76.6} & \textbf{71.1}\\
+Oracle & 76.7 & 71.3\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+All heads in Table~\ref{tab:heads} see the maze and the predicted path. Taking the maximum over cells instead of the mean gains 20.6 points. Adding the 64 channels of the solver state quadruples the head and lowers accuracy. The path itself is the better evidence.
+
+On the longer-horizon solvers, selectors trained on their own predictions fall below confidence. They probably see too few useful examples. In one run, only 17 to 24 of 2,000 ID mazes had both right and wrong answers between steps 8 and 16, against 747 to 996 for the original solvers. The head trained on the original seed-42 M2 recovers almost all of the oracle score, on its own solver and on the others. We tried this transfer after seeing the failure, then fixed it for the final evaluation.

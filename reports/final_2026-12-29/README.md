@@ -44,6 +44,15 @@ Means over the three seeds. The right panel pools the 4,500 mazes of size 15×15
 - **The longer horizon remains second.** With the same M4 head it solves 70.4% of OOD-L. It keeps
   its answers better without selection: 66.4% at step 16, against 40.2% for the original M2.
 
+## Hand-written path rule (added afterwards)
+
+Without cycles, a mask is the exact path if and only if it avoids walls, contains the start and the goal,
+gives each of them one neighbor in the mask and gives every other cell two. This rule has no parameter and
+reads no label. It was run after the frozen evaluation and changed no choice. It agrees with the labels on
+all 312,000 masks of the three primary solvers, so returning the first valid mask reaches the oracle:
+76.3% of OOD-L, against 76.1% for M4. It stops after 10.3 steps on average on OOD-L, while M4 runs all 16.
+See [path_rule.csv](path_rule.csv), produced by `python -m report.path_rule`.
+
 ## Limits
 
 - M4 recognizes a correct answer, it does not find new ones. It is within 0.2 points of the oracle,
@@ -74,6 +83,7 @@ Means over the three seeds. The right panel pools the 4,500 mazes of size 15×15
 - [solved.csv](solved.csv): solved mazes per solver, split and answer, and answers lost since step 8.
 - [differences.csv](differences.csv): paired differences with 95% bootstrap intervals over mazes.
 - [tables.md](tables.md): solve rates of the ten solvers.
+- [path_rule.csv](path_rule.csv): score of the hand-written rule, per seed and split.
 - [results.json](results.json): criteria, and SHA-256 values of the protocol and outcomes.
 
 The mazes and the outcome of each maze and step are in `checkpoints/final_2026-12-29/`, outside Git.

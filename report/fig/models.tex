@@ -1,0 +1,19 @@
+% The four solvers as a two-by-two design: weight sharing against supervision.
+\begin{tikzpicture}[x=1pt,y=1pt,font=\sffamily\fontsize{7}{8.2}\selectfont]
+\node[lossink,anchor=base] at (87,15) {loss after the last block};
+\node[lossink,anchor=base] at (190,15) {loss after every block};
+\node[align=left,anchor=west,inner sep=0] at (0,-9.5) {separate\\weights};
+\node[align=left,anchor=west,inner sep=0] at (0,-51.5) {shared\\weights};
+\draw[rule] (0,-26.5) -- (236,-26.5);
+\foreach \name/\x/\y/\tied/\all in {M0/42/0/0/0,M0-DS/145/0/0/1,M1/42/-42/1/0,M2/145/-42/1/1} {
+  \node[anchor=base west,inner sep=0] at (\x,\y) {\textbf{\name}};
+  \draw[wire] (\x+2,\y-9.5) -- (\x+82,\y-9.5);
+  \foreach \k in {1,...,8} {
+    \ifnum\tied=1 \def\weights{1}\def\ink{solverink}\def\paper{solverfill}\else\def\weights{\k}\def\ink{mutedink}\def\paper{extrabg}\fi
+    \node[draw=\ink,fill=\paper,text=\ink,line width=.5pt,rounded corners=1,inner sep=0,minimum size=9,
+          font=\sffamily\fontsize{5.6}{6}\selectfont] at (\x+11.4*\k-7.1,\y-9.5) {\weights};
+    \pgfmathtruncatemacro{\on}{\all==1 || \k==8}
+    \ifnum\on=1 \fill[lossink] (\x+11.4*\k-7.1,\y-18.7) circle (1.6);\fi
+  }
+}
+\end{tikzpicture}

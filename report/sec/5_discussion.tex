@@ -1,0 +1,20 @@
+\section{Discussion}
+\paragraph{Variation between trainings.}
+M4 solves 70.4 to 79.5\% of OOD-L depending on the solver seed. Repeating the training of seed 123 on a GPU gave 71.3, 78.5 and 63.2\%, because GPU training is not fully deterministic. The gain over step eight is steadier. It stays between 17.4 and 20.2 points on four more solvers.
+
+\paragraph{Stability and candidates.}
+On the final mazes, the longer horizon raises the last answer at step 16 from 40.2 to 66.4\%. With M4 the order reverses, 70.4\% against 76.1\% for the original M2. Even its oracle reaches only 70.7\%. A solver that changes its answer less also seems to explore fewer answers.
+
+\paragraph{Cost.}
+On a $15\times15$ maze, one more solver step costs 16.98 million MACs and one M4 score 1.30 million. Sixteen steps with nine scores cost 284 million, 2.08 times the eight-step solver. On a Tesla T4, adding M4 raises the time per maze from 0.174 to 0.205~ms at sixteen steps.
+
+\paragraph{Limits.}
+Without cycles, a correct answer can be recognized locally. This is what makes selection easy here. With cycles, a separate loop could pass every local check, and a valid path might not be the shortest. All mazes also come from one generator, and our comparison of M1 and M2 does not isolate the effect of intermediate losses.
+
+\section{Conclusion}
+Extra steps help a recurrent maze solver, provided that the system keeps the right answer when it appears. The solver alone loses more solutions than it gains. A small selector, or a simple rule when the task allows one, turns the same predictions into a gain of 18.9 points on long paths. Attempts to make the solver itself more stable reduced the number of solutions it finds. On long paths, 711 of the 716 remaining failures never contain a correct prediction, so the solver is now the limit.
+
+With more time, we would follow three directions. First, add cycles, where local checks are no longer enough, and compare M4 with explicit connectivity and length checks. Second, train the solver to propose more varied paths, or start it from several initial states, since a selector can only use what it receives. Third, repeat the comparison of M1 and M2 with matched seeds.
+
+\paragraph{Code and data.}
+The \href{https://github.com/MSalh-CS-3A/recursive-reasoning-scaling}{project repository} contains the code, the data generator, the \href{https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/blob/main/configs/final_evaluation.yaml}{frozen protocol} and the \href{https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/tree/main/reports/final_2026-12-29}{final counts}. The solver and selector weights are in a \href{https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/releases/tag/phase2-m4-2026-12-28}{release}. The \href{https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/blob/main/report/README.md}{report guide} links every number to its source and gives the commands to reproduce it.
