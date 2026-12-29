@@ -1,7 +1,3 @@
 \begin{abstract}
-The ABSTRACT is to be in fully justified italicized text, at the top of the left-hand column, below the author and affiliation information.
-Use the word ``Abstract'' as the title, in 12-point Times, boldface type, centered relative to the column, initially capitalized.
-The abstract is to be in 10-point, single-spaced type.
-Leave two blank lines after the Abstract, then begin the main text.
-Look at previous \confName abstracts to get a feel for style and length.
+Can a small recurrent network solve harder problems by taking more steps at inference? On long paths in unseen mazes, a convolutional network trained for eight steps solves 57.3\% at step eight and only 40.2\% at step sixteen. Yet 76.3\% of its trajectories contain an exact solution somewhere in that interval. We study this gap by separating the ability to produce a solution from the ability to return it. We train a 5,825-parameter network to score complete predictions from a frozen solver and keep the highest-scoring mask seen so far. In a single evaluation on 6,500 new mazes, the selector reaches 76.1\% on the 1,000 long-path cases, averaged over three solver seeds. The paired gain over eight steps is 18.9 percentage points (95\% bootstrap interval over mazes, 17.3 to 20.5). A longer training horizon improves the stability of the final prediction but yields fewer selectable solutions. The gain depends on the task. On tree mazes, local checks suffice to verify a path, and even perfect selection cannot recover a path the solver never produces. On the largest grids, the system solves just 24.4\%.
 \end{abstract}
