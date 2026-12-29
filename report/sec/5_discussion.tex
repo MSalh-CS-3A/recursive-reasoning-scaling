@@ -1,0 +1,49 @@
+\section{Discussion}
+\paragraph{How much depends on training?}
+The primary seeds span 70.4--79.5\% on OOD-L. Four additional trainings with seeds 123 and 456 yield gains of 17.4--20.2 points over their own step-eight baselines. Across all seven original checkpoints the selected scores span 63.2--79.5\%. Even with seed 123 held fixed, the three runs score 71.3, 78.5 and 63.2\%. GPU runs did not produce identical weights. The gain is more consistent than the absolute accuracy, and the interval over mazes alone would understate uncertainty about a new training run.
+
+Of 1,000 OOD-L mazes, 620 yield a solution for all three solvers, 259 for one or two, and 121 for none. The last group accounts for 363 of 711 oracle failures. This concentration motivates resampling whole mazes.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{All five OOD-L selection failures.} Each row identifies a maze by its zero-based index in the final split. Exact steps are those with the correct mask within the allowed window.}
+\label{tab:misses}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrl@{}}
+\toprule
+Seed & Index & Exact steps & M4 pick & Peak score\\
+\midrule
+123 & 49 & 10 & 9 & Unique\\
+123 & 81 & 11 & 15 & Unique\\
+456 & 507 & 11 & 12 & Unique\\
+456 & 762 & 9 & 14 & Unique\\
+42 & 431 & 9--16 & 8 & Nine-way tie\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\paragraph{When selection fails.}
+Four misses involve a single correct step (Table~\ref{tab:misses}). On maze 431 only the first mask is wrong. All nine scores tie at stored precision ($0.79173$ rounded), so the earliest-maximum rule keeps the error. Flat scores can conceal a change in correctness.
+
+\paragraph{Stability and diversity.}
+On final OOD-L the longer horizon improves step sixteen from 40.2 to 66.4\%. With the same M4 head, they reach 70.4\% against 76.1\% for the original. Their oracle reaches 70.7\%. If only the last answer is accessible, training on later states is useful. When all answers can be scored, the original solver offers more opportunities to find a correct one.
+
+\paragraph{Compute and latency.}
+The combined model contains 83,266 parameters. On $15\times15$ inputs an extra M2 block costs 16.978 million convolution MACs. Each M4 evaluation adds 1.296 million. Computing the stem, sixteen blocks, sixteen pixel readouts and nine scores costs approximately 284 million convolution MACs, or 2.09 times a single readout at step eight. This convention excludes bias, nonlinearities, pooling, score comparisons and the final scalar linear layer.
+
+On a Kaggle Tesla T4 (run 2, seed 42), we measure 0.174 ms per maze for sixteen steps with pixel readouts and 0.205 ms with the mask-max head. These are batch times divided by 100, using the median of five synchronized repeats after one warm-up. The roughly 18\% overhead measures head evaluation at fixed depth. It excludes data loading and training the head. M4 spends the full budget even if it ultimately chooses an early step.
+
+\paragraph{Why verification is unusually easy here.}
+Consider a nonempty predicted mask on a tree. Require that it avoids walls, contains both endpoints, gives each endpoint degree one and every other selected cell degree two. Each component of the induced graph is a finite tree. An isolated vertex violates the degree rules, and every larger component needs at least two leaves. Since only the two endpoints can be leaves, there is exactly one component. It is the unique path. Each violation is visible in a $3\times3$ window.
+
+A hand-coded verifier could therefore reach the oracle by returning the first valid prediction. Max pooling is well suited to detecting a single local defect, which is consistent with the ablation in Table~\ref{tab:heads}. The experiment does not establish which rules M4 learned. With cycles, a disconnected loop could satisfy all degree checks, and a valid route could be suboptimal. An informative next test would add cycles, retain exact shortest-path evaluation and compare the learned score with explicit connectivity and length checks on a new test set.
+
+\section{Conclusion}
+Extra inference steps help on long paths when the system can retain a good intermediate answer. The raw solver loses 838 initial successes while finding 327 new final answers. A single transferred head preserves all initial successes and captures 566 of 571 newly available solutions. Of the 716 failures left on OOD-L, only five are selection errors. The other 711 trajectories never contain a correct mask in the allowed window. Improving the solver's ability to generate candidates is therefore the most direct route to better performance on this benchmark.
+
+\paragraph{Reproducibility.}
+The \href{https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/tree/3f707670a238b86b8ed2b5d3e9d4956680d07ad2}{source snapshot} includes the
+\href{https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/blob/3f707670a238b86b8ed2b5d3e9d4956680d07ad2/docs/DATASET_PROTOCOL_V2.md}{data generation procedure},
+\href{https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/blob/3f707670a238b86b8ed2b5d3e9d4956680d07ad2/configs/final_evaluation.yaml}{frozen protocol} and
+\href{https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/tree/3f707670a238b86b8ed2b5d3e9d4956680d07ad2/reports/final_2026-12-29}{counts and intervals}.
+The \href{https://github.com/MSalh-CS-3A/recursive-reasoning-scaling/releases/tag/phase2-m4-2026-12-28}{weight archive} supplies the exact solvers and head. The Wilson v2 content ID begins with \texttt{bbf2723b4de8} and the protocol digest with \texttt{8b4b9aabf956}. From a clean copy with the data and weights restored, run \texttt{python -m scripts.final\_evaluation} with arguments \texttt{build}, \texttt{run} and \texttt{report} in order. See the report README for commands and checks.

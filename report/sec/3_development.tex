@@ -1,0 +1,94 @@
+\section{Development experiments}
+\label{sec:development}
+We use the Wilson v2 experiments to explain how we chose the final comparison. We keep the initial unpaired runs, a controlled single-seed experiment and a three-seed study separate. Mixing them would confound the training order with the model changes.
+
+\subsection{What does sharing buy at eight steps?}
+\begin{table}[t]
+\centering
+\caption{\textbf{Initial development runs.} Strict solve rate (\%) at depth eight. MACs are millions of convolution multiply-accumulates per $15\times15$ input. The number of seeds varies by model.}
+\label{tab:early}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Model & Params & MACs & Seeds & ID & OOD-L\\
+\midrule
+M0-Params & 75,439 & 16.9 & 2 & 96.2 & 23.1\\
+M0-Compute & 606,529 & 136.2 & 1 & 99.0 & 39.0\\
+M1, final & 77,441 & 136.2 & 2 & 99.1 & 29.6\\
+M2, mean & 77,441 & 136.2 & 1 & 99.1 & 59.1\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+The answer depends on the comparison budget. In Table~\ref{tab:early}, M1 exceeds the narrow M0 on long paths but uses eight times its arithmetic. At matched arithmetic, M1 trails the wider feedforward control. M2 performs best, although M1 used seeds 123 and 456 and M2 used 42. A difference between these rows cannot isolate the effect of supervision. In particular, treating a shared block and intermediate losses as a single change would overstate the evidence for weight sharing.
+
+\paragraph{A control for supervision.}
+We reran M0-Compute, M0-DS and M2 with seed 42 and the same minibatch order. The two M0 models also shared their initialization. All three cost 136.224 million convolution MACs with a single final readout. On a Colab Tesla T4, training took 185, 253 and 249 seconds, respectively. Intermediate training readouts have a cost even when discarded at inference.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Controlled development comparison.} Strict solves (\%), seed 42. The first three columns of scores hold inference cost fixed. The last doubles the recurrent depth of the same M2.}
+\label{tab:trio}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Split & M0-Compute & M0-DS & M2, 8 & M2, 16\\
+\midrule
+ID & 98.2 & 98.7 & 99.15 & 58.55\\
+OOD-L & 28.6 & 46.3 & 62.7 & 46.4\\
+OOD-E & 98.1 & 98.5 & 99.2 & 64.7\\
+OOD-LE & 16.0 & 21.4 & 47.0 & 42.0\\
+$21\times21$ & 41.6 & 44.4 & 49.5 & 27.9\\
+$31\times31$ & 22.1 & 22.1 & 25.5 & 6.7\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+On OOD-L, supervising all eight untied blocks adds 17.7 points (Table~\ref{tab:trio}). Sharing the block under intermediate supervision adds a further 16.4 points while reducing parameter count by a factor of 7.8. At a common threshold of 0.5, the three scores are 28.6, 45.4 and 62.7\%. Calibration therefore explains little of the ordering. This experiment supports the combined design on one initialization. A replicated comparison of M1 and M2 with matched seeds remains necessary to estimate the supervision effect within the recurrent family.
+
+\paragraph{What breaks after step eight?}
+Of 627 OOD-L paths solved by M2, 273 are wrong at step 16, while 110 previously unsolved paths become correct. Among the 273 losses, 174 masks are disconnected and 131 include walls. These categories overlap. On OOD-LE, mean IoU rises from 0.774 to 0.820 while the exact solve rate drops five points. A mask can cover more of the true path yet fail at a single junction.
+
+\subsection{Can training preserve an answer?}
+We first tried a second state for the predicted answer. A learned gate in M3 interpolates between the previous logits and a proposed update at each pixel. In a 32-channel CPU pilot with 1,000 training mazes, the gate raises OOD-L successes at step eight from 11 to 81 out of 1,000 relative to direct replacement. All 81 successes disappear by step 16. The nine correct answers at that budget are new. This undertrained pilot prompted a separate test of retention at full width.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig/horizon.pdf}
+\caption{\textbf{Continued training changes stability.} Raw OOD-L development scores for run 2, averaged over three seeds. Points denote measured budgets. The control adds the same number of optimizer updates as the longer horizon.}
+\label{fig:horizon}
+\end{figure}
+
+Starting from M2, we continue training for 50 epochs in two arms. The control always starts at $h_0$. In the other arm, half of the batches in expectation first take a random number of steps without gradient. The upper limit grows to 24 over 20 epochs, and the prefix length is uniform from one to that limit. Both arms then supervise eight differentiable steps. They share minibatches, a cosine learning-rate schedule, gradient clipping at norm one and a checkpoint rule based on mean validation accuracy at 8, 16 and 32 steps. The prefix increases forward computation, so the comparison matches optimizer updates rather than total compute.
+
+Figure~\ref{fig:horizon} shows that the longer horizon changes what the network retains. At step 32 it solves 65.4\% of long paths, compared with 0.5\% for continued training without the prefix and 0.1\% for the original model. At step 64 its score falls to 49.7\%. The control also falls from the original 58.8\% to 45.4\% at step eight, which makes it a weak reference on its own.
+
+Counting a success at \emph{any} step from 8 to 32 reverses the main ranking. The longer horizon reaches 72.6\%, below the original 77.2\%. Across three runs and three seeds this direction holds in eight of nine pairs. The original seed-42 checkpoint is reused across runs, so these pairs are dependent. The finding motivates a different approach to retention. We can preserve the best output outside the network while allowing the original dynamics to continue exploring.
+
+\subsection{What should a selector see?}
+\begin{table}[t]
+\centering
+\caption{\textbf{Head ablation on development OOD-L.} Three-seed means (\%), run 2. Each learned head in the middle block was trained on its own solver. The transferred head is fixed across columns. All methods have access to steps 8--16.}
+\label{tab:heads}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrr@{}}
+\toprule
+Selection rule & Original & Longer horizon\\
+\midrule
+Validation-chosen step & 58.8 & 61.9\\
+Confidence & 61.9 & 69.2\\
+\midrule
+Mask, mean pooling & 56.0 & 61.4\\
+Mask and state, mean & 68.2 & 67.7\\
+Mask and state, max & 69.3 & 68.3\\
+Mask, max (own M4) & 76.6 & 63.8\\
+\midrule
+Transferred M4 & \textbf{76.6} & \textbf{71.1}\\
+Oracle & 76.7 & 71.3\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+On original trajectories, replacing spatial averaging with a maximum improves the mask-only head by 20.6 points (Table~\ref{tab:heads}). Adding the hidden state increases its parameter count to 24,257 and lowers accuracy. On the longer-horizon models, their own mask-only max heads fall below confidence. Transferring the head learned on the original seed-42 model recovers most of the oracle performance.
+
+One explanation is the scarcity of informative changes during head training. In run 1, only 17--24 out of 2,000 ID development mazes per longer-horizon solver have both correct and incorrect predictions from 8 to 16, compared with 747--996 for the originals. This is a proxy for training diversity. We tested transfer after observing the failure, so this explanation remains exploratory. We fixed the transferred head for the new evaluation.
