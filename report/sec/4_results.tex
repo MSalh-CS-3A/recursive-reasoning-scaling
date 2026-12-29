@@ -1,31 +1,31 @@
-\section{Evaluation on unseen mazes}
+\section{Evaluation on new mazes}
 \label{sec:final}
-\subsection{Frozen comparison}
-We froze the protocol and weights before scoring the new set on CPU. We used the original M2 with one transferred M4 over steps 8--16. We chose run 2 for its complete weights. Its OOD-L development score fell between the other runs (76.6\% vs.\ 77.5 and 73.8\%). We also evaluated four additional original and three longer-horizon solvers.
+\subsection{Protocol}
+We fixed the system, the mazes, the measures and the success criteria before scoring the final set. The system is the original M2 with the transferred M4 over steps 8 to 16. Three training runs were available. We chose the one with a complete set of saved weights, whose development score lay between the two others. For every seed, M4 had to beat both step eight and confidence on OOD-L with a 95\% interval above zero, and lose at most one point on ID.
 
-For every primary seed we required M4 to beat both step eight and confidence on OOD-L, with paired 95\% intervals above zero, and lose at most one point on ID against step eight. For maze $i$ and baseline $b$, we compute
+For maze $i$ and baseline $b$, the paired gain averages the three solver seeds,
 \begin{equation}
  d_i=\frac{1}{3}\sum_{s\in\{42,123,456\}}
  \bigl(a^{\mathrm{M4}}_{is}-a^b_{is}\bigr),
 \end{equation}
-where $a$ denotes exact success. We resample the $d_i$ with replacement 10,000 times and take the 2.5th and 97.5th percentiles of their means. Each resampled maze carries all three solver outcomes together. Per-seed intervals use the same procedure for one solver. These intervals condition on the fitted weights.
+where $a$ is one for an exact answer and zero otherwise. We resample the $d_i$ 10,000 times and report the 95\% bootstrap interval of their mean. It covers the choice of mazes, not the variation between trainings.
 
 \begin{table*}[!t]
 \centering
-\caption{\textbf{Final strict solve rates on 6,500 unseen mazes.} Each entry is a percentage averaged over three frozen M2 solvers. The last column reports the paired gain of M4 over step eight in percentage points with a 95\% interval over mazes. Differences use unrounded rates. Only the oracle uses labels to choose an answer.}
+\caption{\textbf{Final solve rates on 6,500 new mazes.} Percentages averaged over three frozen M2 solvers. The path rule reaches exactly the oracle score, so they share a column. The last column is the paired gain of M4 over step eight in points, with a 95\% interval over mazes.}
 \label{tab:final}
 \small
 \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrr@{}}
 \toprule
-Split & Mazes & Step 8 & Step 16 & Confidence & M4 & Oracle & M4 gain [95\% interval]\\
+Split & Mazes & Step 8 & Step 16 & Confidence & M4 & Rule = oracle & M4 gain [95\% interval]\\
 \midrule
-ID & 2,000 & 98.8 & 60.8 & 90.8 & \textbf{99.5} & 99.5 & $+0.7\ [0.5,0.9]$\\
-OOD-L & 1,000 & 57.3 & 40.2 & 61.8 & \textbf{76.1} & 76.3 & $+18.9\ [17.3,20.5]$\\
-OOD-E & 1,000 & 98.8 & 65.1 & 92.3 & \textbf{99.7} & 99.7 & $+0.9\ [0.6,1.3]$\\
-OOD-LE & 500 & 43.7 & 36.5 & 51.0 & \textbf{60.7} & 60.7 & $+17.0\ [15.0,19.1]$\\
+ID & 2,000 & 98.8 & 60.8 & 90.8 & 99.5 & 99.5 & $+0.7\ [0.5,0.9]$\\
+OOD-L & 1,000 & 57.3 & 40.2 & 61.8 & 76.1 & 76.3 & $+18.9\ [17.3,20.5]$\\
+OOD-E & 1,000 & 98.8 & 65.1 & 92.3 & 99.7 & 99.7 & $+0.9\ [0.6,1.3]$\\
+OOD-LE & 500 & 43.7 & 36.5 & 51.0 & 60.7 & 60.7 & $+17.0\ [15.0,19.1]$\\
 \midrule
-$21\times21$ & 1,000 & 48.4 & 32.3 & 50.1 & \textbf{54.7} & 54.8 & $+6.3\ [5.4,7.4]$\\
-$31\times31$ & 1,000 & 20.2 & 11.5 & 21.7 & \textbf{24.4} & 24.4 & $+4.2\ [3.4,5.1]$\\
+$21\times21$ & 1,000 & 48.4 & 32.3 & 50.1 & 54.7 & 54.8 & $+6.3\ [5.4,7.4]$\\
+$31\times31$ & 1,000 & 20.2 & 11.5 & 21.7 & 24.4 & 24.4 & $+4.2\ [3.4,5.1]$\\
 \bottomrule
 \end{tabular*}
 \end{table*}
@@ -33,16 +33,18 @@ $31\times31$ & 1,000 & 20.2 & 11.5 & 21.7 & \textbf{24.4} & 24.4 & $+4.2\ [3.4,5
 \begin{figure*}[!t]
 \centering
 \includegraphics[width=.98\linewidth]{fig/budgets.pdf}
-\caption{\textbf{Where extra computation helps.} Left, the rules read the same 1,000 OOD-L trajectories per seed. The last answer peaks at ten steps. Confidence selection also deteriorates, while M4 keeps improving through step 16. Right, the largest absolute gain occurs for paths of 30--36 edges. Each pair of bars pools the indicated number of mazes across fixed-size splits and averages the three solver seeds.}
+\caption{\textbf{Where extra steps help.} (a) Three ways to choose an answer from the same predictions, averaged over three solvers. The last answer peaks at step ten. M4 keeps improving up to step 16. (b) Solve rate by path length. The largest gain is on paths of 30 to 36 edges.}
 \label{fig:budget}
 \end{figure*}
 
-\subsection{The effect of the readout}
-On OOD-L, M4 achieves 76.1\% against 57.3\% at step eight and 61.8\% with confidence (Table~\ref{tab:final}). Its paired gains are 18.9 points over the first baseline and 14.4 points over the second (95\% interval 13.1 to 15.7). All three criteria hold for every primary seed (Table~\ref{tab:seeds}). ID improvements range from 0.6 to 0.8 points. The selector loses none of the 5,930 ID successes at step eight.
+\subsection{The effect of selection}
+On OOD-L, M4 solves 76.1\% of mazes, against 57.3\% at step eight and 61.8\% with confidence (Table~\ref{tab:final}). The gain over confidence is 14.4 points (95\% interval 13.1 to 15.7). All criteria are met for every seed (Table~\ref{tab:seeds}).
 
-\begin{table}[!b]
+A better fixed step does not explain this gain. Even the best step chosen afterwards on the final set, step ten, gives only 65.9\% (Figure~\ref{fig:budget}a).
+
+\begin{table}[t]
 \centering
-\caption{\textbf{Primary OOD-L comparisons.} M4 accuracy (\%) and paired gains (points). Each seed sees the same 1,000 mazes.}
+\caption{\textbf{OOD-L results per seed.} M4 solve rate (\%) and paired gains in points, with 95\% intervals over 1,000 mazes.}
 \label{tab:seeds}
 \small
 \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
@@ -56,31 +58,41 @@ Seed & M4 & vs.\ step 8 & vs.\ confidence\\
 \end{tabular*}
 \end{table}
 
-Could a better fixed step explain the gain? Even choosing a step retrospectively on the final set gives at most 65.9\% on OOD-L, at step ten (Figure~\ref{fig:budget}a). At that budget M4 already reaches 69.7\%. It gains another 6.4 points by step sixteen.
-
-\subsection{Accounting for every gain and loss}
-The 1,000 OOD-L mazes yield 3,000 paired trajectories. Of the 1,718 correct at step eight, 838 are wrong at step sixteen. The extra computation also creates 327 correct final answers among the initial failures. The raw net loss is therefore 511. Confidence recovers part of this deficit, but it still discards 292 initially correct answers (Table~\ref{tab:flow}).
+Table~\ref{tab:flow} follows the 3,000 OOD-L cases, one per maze and seed. Between steps 8 and 16, the solver loses 838 correct answers and ends with 327 new ones. M4 keeps every initial success and adds 566. Among the 571 cases first solved after step eight, 244 are wrong again at step 16, as in Figure~\ref{fig:case}. Checking only the two ends would miss them.
 
 \begin{table}[t]
 \centering
-\caption{\textbf{What survives the extra eight steps?} Counts on OOD-L relative to step eight. Retained plus gained gives the returned successes. Retained plus lost equals 1,718 in every row.}
+\caption{\textbf{What survives the extra steps?} OOD-L cases compared with step eight, where 1,718 of 3,000 are solved.}
 \label{tab:flow}
 \small
 \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
 \toprule
-Readout & Retained & Lost & Gained & Total\\
+Returned answer & Kept & Lost & Gained & Total\\
 \midrule
-Last & 880 & 838 & 327 & 1,207\\
+Last prediction & 880 & 838 & 327 & 1,207\\
 Confidence & 1,426 & 292 & 427 & 1,853\\
 M4 & 1,718 & 0 & 566 & 2,284\\
-Oracle & 1,718 & 0 & 571 & 2,289\\
+Path rule, oracle & 1,718 & 0 & 571 & 2,289\\
 \bottomrule
 \end{tabular*}
 \end{table}
 
-Consider the 571 trajectories that initially fail but later succeed. In 327 of them the path is correct at step sixteen. In the other 244 it is correct only in between, as in Figure~\ref{fig:case} (seed 42, OOD-L index 62). Looking only at steps eight and sixteen would miss $244/571=42.7\%$ of the new solutions. Even an oracle limited to those two steps would reach only $(1,718+327)/3,000=68.2\%$. M4 exceeds that ceiling by inspecting the intermediate predictions.
+\subsection{Is a learned selector needed here?}
+\label{sec:rule}
+On these mazes, no. The path rule of Section~\ref{sec:select} is exact when there are no cycles. An accepted prediction is then a set of trees. Every tree with at least two cells has at least two ends, and only the start and the goal can be ends. There is thus a single tree, the path from start to goal.
 
-\subsection{Length, exploration and size}
-With high exploration alone, step eight already solves 98.8\%, leaving little room for selection. Crossing the length threshold instead reduces that rate to 57.3\%. The joint shift is harder still. Although M4 adds 17.0 points on OOD-LE, its accuracy remains 15.4 points below OOD-L. The bands do not equalize length within the two groups, so this gap cannot be attributed to exploration alone.
+We checked this after the frozen evaluation. The rule agrees with the labels on all 312,000 predictions of the three solvers. It also saves time, because it can stop at the first valid path, after 10.3 steps on average on OOD-L. M4 always runs all 16.
 
-Grouping the $15\times15$ mazes by path length highlights where extra computation helps most (Figure~\ref{fig:budget}b). On the 424 paths of 30--36 edges M4 doubles accuracy from 25.6 to 52.1\%. For the 167 paths of at least 38 edges, it raises accuracy from 0.2 to just 4.8\%. Larger grids also expose a shortage of candidates. At size 31, M4 selects all 731 available solutions in 3,000 trajectories, yet more than three quarters of those trajectories never solve the maze. This experiment changes both spatial extent and path statistics.
+The interest of M4 is what it learns without being told. Its training only says whether a whole answer is right. It receives no rule and no location of the errors. It still misses only 5 of the 2,289 solvable cases, and it transfers to solvers it never saw. In four of these misses only one step was correct. In the fifth, all nine scores were equal. We did not test whether M4 internally computes the same checks.
+
+\subsection{Where the system still fails}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.98\linewidth]{fig/failures.pdf}
+\caption{\textbf{When there is nothing to select.} Two mazes that all three solvers fail at every step from 8 to 16. Each has the median path length among such mazes of its size. The predictions come from seed 42. Colors as in Figure~\ref{fig:case}.}
+\label{fig:failures}
+\end{figure*}
+
+Path length is the main obstacle. With high exploration alone, step eight already solves 98.8\% of mazes. Beyond 24 edges, performance drops quickly (Figure~\ref{fig:budget}b). M4 doubles the solve rate on paths of 30 to 36 edges, from 25.6 to 52.1\%. From 38 edges, it reaches only 4.8\%.
+
+In these cases there is nothing to select. On $31\times31$ grids, M4 returns all 731 correct candidates among 3,000 cases, and the other cases have none. Figure~\ref{fig:failures} shows one failure of each size. The solver marks a few cells near the endpoints and leaves out the middle of the path. Eight more steps do not extend it.

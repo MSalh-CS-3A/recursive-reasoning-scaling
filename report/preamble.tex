@@ -70,3 +70,37 @@
 %%
 %% Reconfigure paragraph (tweaks spacing)
 %%
+
+% Shorter gap before run-in headings.
+\makeatletter
+\renewcommand\paragraph{\@startsection{paragraph}{4}{\z@}{1.4ex plus .4ex minus .2ex}{-1em}{\normalfont\normalsize\bfseries}}
+\makeatother
+
+% Architecture diagrams. The colors match report/figures.py.
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\definecolor{solverink}{HTML}{4F76AD}
+\definecolor{solverfill}{HTML}{DCE6F3}
+\definecolor{selink}{HTML}{23897C}
+\definecolor{selfill}{HTML}{D5ECE7}
+\definecolor{mazefill}{HTML}{C9CED5}
+\definecolor{lossink}{HTML}{A8701A}
+\definecolor{trainbg}{HTML}{FBF5E9}
+\definecolor{extrabg}{HTML}{F4F5F7}
+\definecolor{mutedink}{HTML}{6D7884}
+\tikzset{
+  flow/.style={-{Stealth[length=3.6pt,width=3pt]},line width=.6pt,draw=mutedink},
+  wire/.style={line width=.6pt,draw=mutedink},
+  rule/.style={line width=.4pt,draw=mazefill},
+  title/.style={anchor=west,inner sep=0,font=\sffamily\bfseries\fontsize{7.6}{9}\selectfont},
+  dim/.style={mutedink,font=\sffamily\fontsize{6}{7}\selectfont},
+  op/.style={draw=mutedink,line width=.6pt,rounded corners=1.5,fill=white,minimum height=17,inner sep=2},
+  cell/.style={op,draw=solverink,fill=solverfill,minimum width=23},
+  loss/.style={rounded corners=5,fill=lossink!18,text=lossink,minimum width=21,minimum height=11,inner sep=1},
+  score/.style={rounded corners=5,fill=selfill,text=selink,minimum width=25,minimum height=11,inner sep=1},
+}
+% Feature maps drawn as a slab: \slab{x}{y}{width}{color}. The width grows with the number of channels.
+\newcommand{\slab}[4]{%
+  \filldraw[draw=mutedink,line width=.45pt,line join=round,fill=#4!80!white] (#1,#2+11) -- ++(#3,0) -- ++(5,5) -- ++(-#3,0) -- cycle;
+  \filldraw[draw=mutedink,line width=.45pt,line join=round,fill=#4!70!mazefill] (#1+#3,#2-13) -- ++(5,5) -- ++(0,24) -- ++(-5,-5) -- cycle;
+  \filldraw[draw=mutedink,line width=.45pt,line join=round,fill=#4] (#1,#2-13) rectangle ++(#3,24);}
