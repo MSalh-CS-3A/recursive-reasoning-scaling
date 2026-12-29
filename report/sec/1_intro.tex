@@ -1,11 +1,11 @@
 \section{Introduction}
-A maze solver has to choose a route through a sequence of junctions. Once the route is complete, another update can open a branch or remove a single cell and disconnect the path. Figure~\ref{fig:case} shows a failure that would be invisible in an evaluation at just two budgets. The solver is wrong at both eight and sixteen steps. In between, it solves the maze exactly.
+The solver in Figure~\ref{fig:case} fails at both eight and sixteen steps. In between, it finds the exact path. Measuring accuracy only at those two budgets would miss the solution.
 
-Weight sharing lets us extend the computation of a trained network without adding layers of new parameters. Whether the extra computation is useful depends on the question we ask. A system that always returns its last prediction needs to preserve solutions while it searches. A system that can recognize a good intermediate prediction needs only to produce it once. We study both requirements on the \emph{same} trajectories.
+Our system has two parts. The \textbf{solver (M2)} repeatedly applies the same convolutional block to a maze. At each step it proposes a path by marking cells on the grid. The \textbf{selector (M4)} scores each proposal from step eight onward and saves the highest-scoring one. The solver continues updating its internal state independently.
 
-We first vary path length and the amount of off-path exploration at fixed grid size. This distinguishes long routes from short routes through heavily branching regions. We then compare feedforward and recurrent networks under separate parameter and arithmetic budgets, and examine how supervision at intermediate steps affects extrapolation. These development experiments motivate two interventions. The first trains the recurrence on states it reaches after many updates. The second leaves the solver fixed and learns which answer to return.
+We call the sequence of predictions for one maze and one trained solver a \emph{trajectory}. Comparing different ways of choosing an answer from the same trajectory separates two questions. Does extra computation ever produce a correct path? Can the system recognize that path when it appears?
 
-Our main experiment freezes the second system before scoring new mazes. Its central comparison is between returning step eight, taking the last step of a longer run, and selecting among those steps. On long paths, 244 of 3,000 maze--solver pairs are solved \emph{only} between the two observation points. This makes the choice of readout consequential even when the underlying computation is identical.
+We vary path length and branching at fixed grid size, then test larger grids. We compare feedforward and recurrent solvers at similar parameter counts and at similar compute costs. Two experiments follow. One trains the solver to preserve solutions over longer runs. The other trains M4 to recognize them. We freeze the latter system before testing it on 6,500 new mazes.
 
 \section{Related work}
 \paragraph{Extrapolation in mazes.}

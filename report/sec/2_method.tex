@@ -34,35 +34,60 @@ $\geq24$ & OOD-L & OOD-L & OOD-LE\\
 
 We divide each axis into three bands (Table~\ref{tab:design}). Endpoints lie on the logical lattice, so $L$ is even. The in-distribution (ID) region has $L<24$ and $E_{\min}<28$. Out-of-distribution (OOD) tests cross the length boundary alone (L), the exploration boundary alone (E), or both (LE). Equal quotas prevent common cells from dominating. They also change the natural frequencies, so pooled performance is specific to this design. Independent $21\times21$ and $31\times31$ samples retain their natural difficulty distributions.
 
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig/solver.pdf}
+\caption{\textbf{How the solver builds a path.} (a) At each step, the previous state and the three maze channels enter a residual block. The updated state feeds the next step and a separate prediction layer. Numbers inside the blocks give channel counts. (b) Repeated $\theta$ symbols mean shared weights. An underline marks a step whose prediction contributes directly to the training loss.}
+\label{fig:solver}
+\end{figure*}
+
 \paragraph{Development and final data.}
-Wilson v2 contains 10,000 training, 1,000 validation and 6,500 evaluation mazes. We used the evaluation splits to study failures and design new experiments. All Wilson v2 scores therefore count as development evidence. After freezing the system, we drew 6,500 new mazes with the same split sizes. We reject shared wall layouts under rotation and reflection, regardless of endpoints. The final set is disjoint from Wilson v1, Wilson v2 and the 30,000 examples used to train or select scoring heads across seeds. The final evaluation used each frozen solver once.
+Wilson v2 provides 10,000 training, 1,000 validation and 6,500 development mazes. We used the latter to diagnose errors and design experiments. We then froze the system and evaluated it once on 6,500 fresh mazes with the same quotas. We excluded layouts from Wilson v1, Wilson v2 and all 30,000 mazes used to train or select scoring heads. Rotations, reflections and changes of endpoints count as the same layout.
 
 \section{Solvers and answer selection}
-\subsection{Shared computation and supervision}
+\subsection{How the solver updates its prediction}
+Each step in Figure~\ref{fig:solver}a produces two grids. The state $h_t$ carries 64 features per cell into the next step. The output $z_t$ gives each cell one score, or logit, for inclusion in the path.
+
+\paragraph{One update.}
 A linear $3\times3$ convolution maps $x$ to an initial 64-channel state $h_0$. Each residual update concatenates the original input with the state. With $*$ denoting padded convolution and biases implicit, the model computes
 \begin{align}
  r_t &= \operatorname{ReLU}(W_1 * [h_{t-1},x]),\nonumber\\
  h_t &= h_{t-1}+W_2*r_t,\qquad z_t=V*h_t .
  \label{eq:rec}
 \end{align}
-Both update kernels are $3\times3$. A shared $1\times1$ head $V$ produces one logit per pixel. The recurrent models M1 and M2 reuse the same block at every step. Feedforward controls (M0) use eight distinct blocks. We match either parameter count by reducing the width to 22, or convolution cost by retaining 64 channels.
+Both update kernels are $3\times3$. Adding the previous state lets the block learn a correction. A shared $1\times1$ convolution $V$ reads out $z_t$. For a $15\times15$ maze the stacked input has shape $67\times15\times15$. Both convolutions produce $64\times15\times15$ tensors. The prediction layer reduces only the channel count, yielding a $15\times15$ grid of logits.
 
+\subsection{What changes between models?}
+Figure~\ref{fig:solver}b separates two design choices. First, M0 uses eight distinct blocks, whereas M1 and M2 reuse one block eight times. M0-Params uses 22 channels to match the recurrent parameter count approximately. M0-Compute uses 64 channels to match the cost of eight steps.
+
+Second, M1 receives a loss only at the last step, whereas M2 receives one at every step. M0-DS adds intermediate losses to M0-Compute. Consider a solver that finds the path at step four and loses it at step eight. For M1, the only error signal comes from the wrong final prediction. For M2, the correct prediction at step four contributes to training too.
+
+\paragraph{Training objective.}
 Training paths occupy only 6.68\% of the raster. On free cells we weight positive binary cross-entropy terms by the training ratio of negative to positive free cells ($\rho\approx5.45$) and normalize by the sum of weights per maze. The loss at step $t$ is
 \begin{equation}
  \ell_t=0.8\,\ell_{\mathrm{free},t}^{(\rho)}
        +0.2\,\ell_{\mathrm{wall},t},
 \end{equation}
-where the wall term averages ordinary binary cross-entropy over walls. This gives wall errors a fixed contribution even though most cells are walls. M1 minimizes $\ell_8$ and M2 minimizes $\frac18\sum_{t=1}^{8}\ell_t$. Both backpropagate through the full eight steps and update parameters once per batch. M0-DS applies the same averaged supervision to the eight untied blocks with a common head. It uses only the last readout at inference.
+where the wall term averages ordinary binary cross-entropy over walls. This gives wall errors a fixed contribution even though most cells are walls. M1 minimizes $\ell_8$ and M2 minimizes $\frac18\sum_{t=1}^{8}\ell_t$. Both backpropagate through the full eight steps and update parameters once per batch. M0-DS uses a common prediction layer during training and returns only the final mask at inference.
 
 We train for 50 epochs with AdamW, learning rate $10^{-3}$, weight decay $10^{-2}$ and batches of 64 (7,850 optimizer updates). We maximize validation solve rate at probability threshold 0.5, breaking ties by IoU and then earlier epoch. We then calibrate $\tau$ on validation over $0.1,0.2,\ldots,0.9$ and freeze it across splits and budgets. The three primary solvers use $0.4,0.7,0.7$ in seed order 42, 123, 456.
 
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig/selector.pdf}
+\caption{\textbf{From cell scores to a single saved path.} (a) M4 reads the three maze channels and one soft path map. The spatial maximum keeps one value per feature map. A linear layer converts those 16 values into a single score. (b) The blue curve shows the nine recorded scores for Figure~\ref{fig:case}. The dashed line tracks the winning score from step 10 onward. The saved mask stays intact while the solver continues.}
+\label{fig:selector}
+\end{figure*}
+
 \subsection{Which prediction should the solver return?}
-Let $u_t=z_t-\operatorname{logit}(\tau)$ and $m_t=\mathbf{1}[u_t\geq0]$. The baseline returns $m_8$. With budget $B\geq8$, we can return $m_B$ or score the complete predictions and keep
+Shift the logits by the validation threshold, $u_t=z_t-\operatorname{logit}(\tau)$. We evaluate a binary path $m_t=\mathbf{1}[u_t\geq0]$. M4 sees its soft counterpart $\sigma(u_t)$, where $\sigma$ is the sigmoid function.
+
+We can stop at step eight, return the last prediction at budget $B$, or score each complete path and return
 \begin{equation}
  m_{k_B},\qquad k_B=\min\arg\max_{8\leq t\leq B} q_t .
  \label{eq:choice}
 \end{equation}
-The earliest maximum wins a tie. A running maximum requires only a score and one saved answer in addition to the recurrent state. Selection never changes the next state. All methods with budget 16 use the same sequence of masks.
+At step eight we save the mask and its score. Each subsequent step replaces the saved mask only if its score is strictly higher. This preserves the earlier prediction on ties. The solver keeps running until the budget is exhausted. The selection rule needs to store only one mask and one score and never feeds either back into the solver.
 
 \paragraph{Confidence.}
 A training-free score averages the log probability of each chosen binary decision relative to the threshold,
@@ -72,7 +97,13 @@ A training-free score averages the log probability of each chosen binary decisio
 Many confident background decisions can outweigh an uncertain junction. This motivates predicting the correctness of the whole mask directly.
 
 \paragraph{Learned selector (M4).}
-We concatenate $x$ with $\sigma(u_t)$ and apply two $3\times3$ convolutions with 32 and 16 output channels, each followed by ReLU. A spatial maximum per channel and a linear map yield a scalar logit. The head has 5,825 parameters. It sees neither the step number nor the hidden state. We freeze the original seed-42 M2 and train the head on the binary target $\mathbf{1}[m_t=y]$ using 8,000 fresh training-band mazes. For each batch we sample eight distinct steps uniformly from 1 through 32. AdamW runs for 15 epochs with batch size 64, weight decay $10^{-4}$ and cosine learning-rate decay from $10^{-3}$ to $10^{-5}$. The checkpoint minimizes binary cross-entropy over all 32 steps on 2,000 separate mazes. One such head scores all final solvers without further training.
+M4 evaluates an entire candidate path (Figure~\ref{fig:selector}a). We stack the soft map and the three maze channels. Two $3\times3$ convolutions, each followed by ReLU, yield 32 and then 16 feature maps. A spatial maximum in each map lets a single local defect influence the score. A linear layer combines the 16 maxima into one logit $q_t$. This 5,825-parameter head sees neither the step number nor the hidden state.
+
+\paragraph{Training the selector.}
+We freeze the original seed-42 M2 and train the head on the binary target $\mathbf{1}[m_t=y]$ using 8,000 fresh training-band mazes. For each batch we sample eight distinct steps uniformly from 1 through 32. AdamW runs for 15 epochs with batch size 64, weight decay $10^{-4}$ and cosine learning-rate decay from $10^{-3}$ to $10^{-5}$. The checkpoint minimizes binary cross-entropy over all 32 steps on 2,000 separate mazes. We reuse these weights across all final solvers. Throughout the paper, \emph{transferred M4} refers to this one head and \emph{own M4} to a separate head trained on each solver's predictions.
+
+\paragraph{A worked example.}
+On the maze in Figure~\ref{fig:selector}b, M4 assigns step ten a score of $0.80$, followed by $-0.48$ at step eleven. Higher scores win. No later score exceeds the peak, so M4 returns the step-ten mask. Mean confidence instead peaks at step thirteen, when the path is already wrong. Both rules see the same nine proposals.
 
 \paragraph{An upper bound.}
-For a fixed solver the oracle succeeds if any $m_t$ from 8 to $B$ equals $y$. It uses the label, so we report it only as a ceiling on selecting an existing mask. The difference between oracle and selector counts missed opportunities. The difference between oracle and perfect accuracy counts cases where the solver supplies no correct answer.
+The oracle uses labels to check whether any mask from step eight to $B$ is correct. Its gap above M4 measures missed solutions. Its gap below 100\% measures how often the solver never produces a correct mask.
