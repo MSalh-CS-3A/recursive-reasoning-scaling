@@ -79,6 +79,21 @@ See [development counts](development.csv) for calibrated results and
 first file records successes out of n. The oracle includes all intermediate
 steps. Training and validation examples never enter the development split counts.
 
+## Full-size run, seed 42
+
+The Colab T4 run of 27 December 2026 reversed the pilot. All models use 64 channels, 10,000 training mazes,
+50 epochs and their own validation threshold. OOD-L development mazes, out of 1,000:
+
+| Model | Solved at 8 | Solved at 16 | Solved at both | Solved at any step 8 to 16 |
+|---|---:|---:|---:|---:|
+| M2 | 627 | 464 | 354 | 805 |
+| M3 without gate | 572 | 329 | 281 | 649 |
+| M3 | 476 | 392 | 316 | 576 |
+
+The gate keeps a larger share of the step-8 answers (66% against 56% for M2) but finds fewer of them. M2
+remained the reference. The scores in [full_seed42.csv](full_seed42.csv) were recomputed on CPU from the saved
+weights with `python -m report.m3_full`. This is one seed.
+
 ## Next comparison
 
 Follow the [notebook instructions](../../notebooks/README.md#m3-answer-memory-experiment).

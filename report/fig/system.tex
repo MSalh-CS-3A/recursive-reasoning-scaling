@@ -1,0 +1,76 @@
+% The complete system: unrolled solver, one update and the selector. Maze images come from figures.py.
+\begin{tikzpicture}[x=1pt,y=1pt,font=\sffamily\fontsize{7}{8.2}\selectfont,line cap=round]
+% --- (a) unrolled solver
+\fill[trainbg,rounded corners=3] (92,-106) rectangle (255,46);
+\fill[extrabg,rounded corners=3] (259,-106) rectangle (433,46);
+\node[lossink] at (173.5,38) {steps used in training};
+\node[mutedink] at (346,38) {extra steps, inference only};
+\node[title] at (0,55) {(a) Solver unrolled over steps};
+\node[inner sep=0] (maze) at (17,0) {\includegraphics[width=34pt]{fig/example_0.pdf}};
+\node[anchor=north] at (17,-19) {maze $x$};
+\node[op,minimum width=25] (stem) at (62,0) {conv};
+\draw[flow] (maze) -- (stem);
+\foreach \t/\x in {1/113,2/164,8/234,9/285,10/336,16/412}
+  \node[cell] (f\t) at (\x,0) {$f_\theta$};
+\draw[flow] (stem) -- node[above,inner sep=1.5] {$h_0$} (f1);
+\draw[flow] (f1) -- node[above,inner sep=1.5] {$h_1$} (f2);
+\draw[flow] (f2) -- node[fill=trainbg,inner sep=2] {$\cdots$} (f8);
+\draw[flow] (f8) -- node[above,inner sep=1.5] {$h_8$} (f9);
+\draw[flow] (f9) -- node[above,inner sep=1.5] {$h_9$} (f10);
+\draw[flow] (f10) -- node[fill=extrabg,inner sep=2] {$\cdots$} (f16);
+% the maze enters every block
+\draw[wire] (17,17) -- (17,25) -- (412,25);
+\foreach \t in {1,2,8,9,10,16} \draw[flow,gray] (f\t |- 0,25) -- (f\t);
+% predictions
+\foreach \t/\x in {1/113,2/164,8/234,9/285,10/336,16/412} {
+  \node[inner sep=0] (m\t) at (\x,-44) {\includegraphics[width=36pt]{fig/example_\t.pdf}};
+  \draw[flow] (f\t) -- node[right,inner sep=2,mutedink] {$V$} (m\t);
+}
+\draw[selink,line width=1.3pt] (317.4,-62.6) rectangle (354.6,-25.4);
+\foreach \x in {199,374} \node[mutedink] at (\x,-44) {$\cdots$};
+\node[anchor=west,inner sep=0] at (0,-44) {prediction $m_t$};
+% supervision and selection
+\node[anchor=west,inner sep=0,lossink] at (0,-74) {training loss};
+\foreach \t/\x in {1/113,2/164,8/234} \node[loss] at (\x,-74) {$\ell_{\t}$};
+\node[lossink] at (199,-74) {$\cdots$};
+\node[anchor=west,inner sep=0,selink] at (0,-94) {selector score $q_t$};
+\foreach \s/\x in {8.7/234,8.8/285,11.2/412} \node[score] at (\x,-94) {$-$\s};
+\node[score,fill=selink,text=white] (best) at (336,-94) {0.8};
+\node[selink] at (374,-94) {$\cdots$};
+% returned answer
+\node[inner sep=0] (out) at (476,-44) {\includegraphics[width=36pt]{fig/example_10.pdf}};
+\draw[selink,line width=1.3pt] (457.4,-62.6) rectangle (494.6,-25.4);
+\node[selink,align=center,anchor=south] at (476,-24) {returned\\answer};
+\draw[flow,selink,line width=.9pt] (best) -- (336,-114) -- node[above,inner sep=2] {highest score, saved} (476,-114) -- (476,-64);
+% --- (b) one update
+\begin{scope}[shift={(0,-172)}]
+\node[title] at (0,38) {(b) One update $f_\theta$ and the readout $V$};
+\slab{8}{0}{13}{solverfill}\slab{21}{0}{3}{mazefill}
+\slab{88}{0}{13}{solverfill}
+\slab{170}{0}{13}{solverfill}
+\slab{229}{0}{1.6}{selfill}
+\foreach \x/\what/\size in {17/{$h_{t-1},\,x$}/{64\,+\,3},96/{$r_t$}/64,178/{$h_t$}/64,231/{$z_t$}/1} {
+  \node[anchor=base,inner sep=0] at (\x,-23) {\what}; \node[dim,anchor=base,inner sep=0] at (\x,-32) {\size};}
+\draw[flow] (31,0) -- node[above,align=center,inner sep=2] {$3\!\times\!3$ conv\\ReLU} (85,0);
+\node[circle,draw=solverink,line width=.7pt,inner sep=.6,solverink] (sum) at (150,0) {$+$};
+\draw[flow] (108,0) -- node[above,inner sep=2] {$3\!\times\!3$ conv} (sum);
+\draw[flow] (sum) -- (167,0);
+\draw[flow,solverink] (16,18) -- (16,26) -- node[pos=.55,fill=white,inner sep=1.5] {$h_{t-1}$ added back} (150,26) -- (sum);
+\draw[flow] (190,0) -- node[above,align=center,inner sep=2] {$1\!\times\!1$\\conv} (226,0);
+\end{scope}
+% --- (c) selector
+\begin{scope}[shift={(262,-172)}]
+\node[title] at (0,38) {(c) Selector M4: one score per prediction};
+\slab{8}{0}{3}{mazefill}\slab{11}{0}{1.6}{selfill}
+\slab{74}{0}{7}{selfill}
+\slab{134}{0}{4}{selfill}
+\filldraw[draw=selink,fill=selfill,line width=.5pt] (186,-3) rectangle (190,3);
+\foreach \x/\what/\size in {13/{$x,\,\sigma(u_t)$}/{3\,+\,1},80/maps/32,139/maps/16,188/values/16} {
+  \node[anchor=base,inner sep=0] at (\x,-23) {\what}; \node[dim,anchor=base,inner sep=0] at (\x,-32) {\size};}
+\node[selink,inner sep=1.5] (q) at (227,0) {$q_t$};
+\draw[flow] (19,0) -- node[above,align=center,inner sep=2] {$3\!\times\!3$ conv\\ReLU} (71,0);
+\draw[flow] (88,0) -- node[above,align=center,inner sep=2] {$3\!\times\!3$ conv\\ReLU} (131,0);
+\draw[flow] (145,0) -- node[above,align=center,inner sep=2] {max over\\all cells} (183,0);
+\draw[flow] (193,0) -- node[above,inner sep=2] {linear} (q);
+\end{scope}
+\end{tikzpicture}

@@ -1,18 +1,24 @@
 \section{Introduction}
-The solver in Figure~\ref{fig:case} fails at both eight and sixteen steps. In between, it finds the exact path. Measuring accuracy only at those two budgets would miss the solution.
+Some problems need more computation than others. In a maze, a path of 40 cells takes more work to find than a path of 10. A feedforward network spends the same effort on both. A recurrent network that applies one block repeatedly can run longer on a harder input, without any new parameter. This idea motivates recent compact reasoning models~\cite{HRM2025,TRM2025} and earlier work on learned algorithms~\cite{Schwarzschild2021,Bansal2022}.
 
-Our system has two parts. The \textbf{solver (M2)} repeatedly applies the same convolutional block to a maze. At each step it proposes a path by marking cells on the grid. The \textbf{selector (M4)} scores each proposal from step eight onward and saves the highest-scoring one. The solver continues updating its internal state independently.
+Mazes are a convenient test. Path length gives direct control over difficulty, the correct answer is known exactly, and our networks train in minutes on a single GPU.
 
-We call the sequence of predictions for one maze and one trained solver a \emph{trajectory}. Comparing different ways of choosing an answer from the same trajectory separates two questions. Does extra computation ever produce a correct path? Can the system recognize that path when it appears?
+Running longer does not always help. The solver in Figure~\ref{fig:case} fails at both eight and sixteen steps. In between, it finds the exact path, then breaks it. Accuracy at one step budget hides this. It mixes two questions. Does extra computation ever produce the correct path? Can the system recognize that path when it appears?
 
-We vary path length and branching at fixed grid size, then test larger grids. We compare feedforward and recurrent solvers at similar parameter counts and at similar compute costs. Two experiments follow. One trains the solver to preserve solutions over longer runs. The other trains M4 to recognize them. We freeze the latter system before testing it on 6,500 new mazes.
+Our system answers them with two networks (Figure~\ref{fig:system}). The \textbf{solver (M2)} updates an internal state and proposes a path at every step. The \textbf{selector (M4)} scores each proposal from step eight onward and keeps the best one. Our contributions are:
+\begin{itemize}
+\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+\item a maze benchmark that varies path length and off-path exploration separately at fixed grid size;
+\item controlled experiments on weight sharing, intermediate losses, a gated answer memory and longer training runs, including the ones that failed;
+\item a learned selector, evaluated once under a frozen protocol against a confidence score, a hand-written rule and a perfect choice.
+\end{itemize}
 
 \section{Related work}
 \paragraph{Extrapolation in mazes.}
-Schwarzschild et al.~\cite{Schwarzschild2021} showed that weight-shared networks trained on small mazes can improve on larger ones with extra iterations. Their maze experiments used depth-first generation and a wider network. Changing grid size changes the distribution of path lengths as well. Knutson et al.~\cite{Knutson2026} examine several shifts in maze structure and the dynamics of recurrent and implicit models. We follow their emphasis on valid, optimal routes. Our fixed-size evaluation separates two sources of difficulty before considering larger grids.
+Schwarzschild et al.~\cite{Schwarzschild2021} showed that weight-shared networks trained on small mazes can solve larger ones with extra iterations. Bansal et al.~\cite{Bansal2022} feed the input back at every step and train from detached states, so that the update does not depend on the step number. Knutson et al.~\cite{Knutson2026} test such models under several shifts in maze structure. Changing the grid size also changes the path lengths. We therefore first separate two sources of difficulty at fixed size.
 
-\paragraph{Supervision and stability.}
-Intermediate objectives provide shorter paths for gradients, as in deeply supervised networks~\cite{Lee2015}. We reuse one prediction head across steps and differentiate through all eight training updates of the recurrent state. Bansal et al.~\cite{Bansal2022} combine repeated access to the input with progressive training from detached states. We keep access to the input in all main models, then isolate the effect of a detached prefix during continued training. Our suffix receives a loss at each step. This differs from the nested updates and separate supervision rounds in the Tiny Recursive Model~\cite{TRM2025}.
+\paragraph{Recursive reasoning.}
+The Tiny Recursive Model (TRM)~\cite{TRM2025} refines an answer over nested updates with a loss at each round, in the spirit of deep supervision~\cite{Lee2015}. Krishna et al.~\cite{Krishna2026} run TRMs far beyond their usual budget on Sudoku and count puzzles solved at any step. They find that the internal state slows down sharply after the first exact solution. Our solver behaves differently. It often destroys a correct answer, the destructive form of overthinking described by Kaya et al.~\cite{Kaya2019}. Stability of the state itself is studied in equilibrium models~\cite{Anil2022}. We only measure stability of the predicted path.
 
-\paragraph{When to trust a prediction.}
-Kaya et al.~\cite{Kaya2019} distinguish redundant computation from destructive changes to a correct prediction. We measure both newly solved and lost mazes. Stability of the latent state is a separate property studied in equilibrium models~\cite{Anil2022}. Our test of stability concerns the observable path. A network can keep the same binary answer while its hidden state changes. Likewise, our selector can retain an answer while the underlying network continues to change it.
+\paragraph{Knowing when an answer is right.}
+Adaptive computation learns when to stop~\cite{Graves2016}. TRM trains a halting output on whether its current answer is exact, read from the internal state. Cobbe et al.~\cite{Cobbe2021} train a separate verifier that ranks several solutions to a math problem and returns the best one. M4 combines these ideas. It learns the exact-or-not target of TRM but, like a verifier, it reads the problem and the proposed answer, and it is trained after the solver is frozen. Section~\ref{sec:heads} compares both kinds of input.
