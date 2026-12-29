@@ -1,8 +1,9 @@
 \section{Evaluation on unseen mazes}
+\label{sec:final}
 \subsection{Frozen comparison}
-We chose the original M2 with the transferred M4 head, an anchor of eight steps and a budget of sixteen. The primary checkpoints come from run 2, the saved run with complete artifacts. Its development OOD-L score with the transferred head (76.6\%) lies between runs 1 and 3 (77.5 and 73.8\%). Four additional original checkpoints and three longer-horizon checkpoints form secondary comparisons. We fixed the protocol, weights and criteria before scoring the new set on CPU.
+We froze the protocol and weights before scoring the new set on CPU. We used the original M2 with one transferred M4 over steps 8--16. We chose run 2 for its complete weights. Its OOD-L development score fell between the other runs (76.6\% vs.\ 77.5 and 73.8\%). We also evaluated four additional original and three longer-horizon solvers.
 
-For each primary seed we required a positive lower endpoint of the 95\% paired bootstrap interval for both OOD-L gains, against step eight and against confidence. We also required an ID decrease of at most one percentage point against step eight. The primary estimate averages accuracy equally over seeds. For a comparison with baseline $b$, we compute the paired difference for maze $i$,
+For every primary seed we required M4 to beat both step eight and confidence on OOD-L, with paired 95\% intervals above zero, and lose at most one point on ID against step eight. For maze $i$ and baseline $b$, we compute
 \begin{equation}
  d_i=\frac{1}{3}\sum_{s\in\{42,123,456\}}
  \bigl(a^{\mathrm{M4}}_{is}-a^b_{is}\bigr),
@@ -55,7 +56,7 @@ Seed & M4 & vs.\ step 8 & vs.\ confidence\\
 \end{tabular*}
 \end{table}
 
-The budget curve in Figure~\ref{fig:budget}a rules out a simple explanation for the gain. Even if we choose a single step \emph{after} seeing all final OOD-L outcomes, the best average is 65.9\% at step ten. M4 at that same budget reaches 69.7\% and gains a further 6.4 points by step sixteen. The best fixed step is a retrospective diagnostic. It bounds the accuracy of a policy that must use one common step for every maze and seed.
+Could a better fixed step explain the gain? Even choosing a step retrospectively on the final set gives at most 65.9\% on OOD-L, at step ten (Figure~\ref{fig:budget}a). At that budget M4 already reaches 69.7\%. It gains another 6.4 points by step sixteen.
 
 \subsection{Accounting for every gain and loss}
 The 1,000 OOD-L mazes yield 3,000 paired trajectories. Of the 1,718 correct at step eight, 838 are wrong at step sixteen. The extra computation also creates 327 correct final answers among the initial failures. The raw net loss is therefore 511. Confidence recovers part of this deficit, but it still discards 292 initially correct answers (Table~\ref{tab:flow}).
@@ -77,11 +78,9 @@ Oracle & 1,718 & 0 & 571 & 2,289\\
 \end{tabular*}
 \end{table}
 
-The most revealing group consists of the 244 trajectories wrong at both endpoints but correct somewhere inside the window. They account for $244/571=42.7\%$ of all newly available solutions. A perfect selector restricted to steps eight and sixteen would reach only $(1,718+327)/3,000=68.2\%$. Retaining the initial answer as a fallback is therefore insufficient. The system also needs to inspect intermediate steps.
-
-Figure~\ref{fig:case} shows one such trajectory (seed 42, OOD-L index 62, zero-based). Eight cell errors at step eight fall to three at step nine and zero at step ten. The next update already introduces an error. By step sixteen three cells disagree with the target. This example illustrates why an average decline in last-step accuracy can coexist with a substantial increase in available solutions.
+Consider the 571 trajectories that initially fail but later succeed. In 327 of them the path is correct at step sixteen. In the other 244 it is correct only in between, as in Figure~\ref{fig:case} (seed 42, OOD-L index 62). Looking only at steps eight and sixteen would miss $244/571=42.7\%$ of the new solutions. Even an oracle limited to those two steps would reach only $(1,718+327)/3,000=68.2\%$. M4 exceeds that ceiling by inspecting the intermediate predictions.
 
 \subsection{Length, exploration and size}
 With high exploration alone, step eight already solves 98.8\%, leaving little room for selection. Crossing the length threshold instead reduces that rate to 57.3\%. The joint shift is harder still. Although M4 adds 17.0 points on OOD-LE, its accuracy remains 15.4 points below OOD-L. The bands do not equalize length within the two groups, so this gap cannot be attributed to exploration alone.
 
-Pooling all $15\times15$ mazes by path length clarifies the limitation (Figure~\ref{fig:budget}b). For 30--36 edges M4 raises accuracy from 25.6 to 52.1\%. For the 167 paths of at least 38 edges, it raises accuracy from 0.2 to just 4.8\%. Larger grids also expose a shortage of candidates. At size 31, M4 selects all 731 available solutions in 3,000 trajectories, yet more than three quarters of those trajectories never solve the maze. This experiment changes both spatial extent and path statistics.
+Grouping the $15\times15$ mazes by path length highlights where extra computation helps most (Figure~\ref{fig:budget}b). On the 424 paths of 30--36 edges M4 doubles accuracy from 25.6 to 52.1\%. For the 167 paths of at least 38 edges, it raises accuracy from 0.2 to just 4.8\%. Larger grids also expose a shortage of candidates. At size 31, M4 selects all 731 available solutions in 3,000 trajectories, yet more than three quarters of those trajectories never solve the maze. This experiment changes both spatial extent and path statistics.
