@@ -304,6 +304,9 @@ def train_model(
     supervision = str(train_cfg.get("supervision", "final")).lower()
     if supervision not in {"final", "mean"}:
         raise ValueError(f"Unsupported supervision mode: {supervision}")
+    supervise_blocks = str(model_cfg.get("name", "")).lower() == "m0_ds"
+    if supervise_blocks and supervision != "mean":
+        raise ValueError("m0_ds requires mean supervision over the untied blocks")
     train_steps = model_cfg.get("train_iterations")
     train_steps = None if train_steps is None else int(train_steps)
     fixed_tau = float(eval_cfg.get("probability_threshold", 0.5))
@@ -394,7 +397,8 @@ def train_model(
         for batch in train_loader:
             x, y = batch[0].to(device), batch[1].to(device)
             optimizer.zero_grad(set_to_none=True)
-            seq = model(x, steps=train_steps, return_all=True)
+            # M0-DS exposes auxiliary readouts only for training. Evaluation still sees one mask.
+            seq = model.block_logits(x) if supervise_blocks else model(x, steps=train_steps, return_all=True)
             target_logits = seq if supervision == "mean" else seq[:, -1]
             loss = compute_step_loss(loss_fn, target_logits, x, y)
             loss.backward()
